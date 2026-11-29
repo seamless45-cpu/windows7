@@ -10,16 +10,13 @@ import { getState, setState, bugCheck, notify, lsGet, lsSet, openCP, setSettings
 import { playSys, startBlueScreenStutter, stopBlueScreenStutter } from "../sound";
 import { GroupBox, Btn, Check } from "../ui";
 import { Icon } from "../icons";
+import { BUGCHECKS, type StopCode } from "../kernel";
 
-const STOPS: [string, string, string][] = [
-  ["0x0000007E", "SYSTEM_THREAD_EXCEPTION_NOT_HANDLED", "A system thread raised an exception that the error handler did not catch."],
-  ["0x00000050", "PAGE_FAULT_IN_NONPAGED_AREA", "A requested page of memory was not found in the paging file."],
-  ["0x0000001E", "KMODE_EXCEPTION_NOT_HANDLED", "A kernel-mode program generated an exception the error handler did not catch."],
-  ["0x000000D1", "DRIVER_IRQL_NOT_LESS_OR_EQUAL", "A driver accessed pageable memory at a process IRQL that was too high."],
-  ["0x0000009F", "DRIVER_POWER_STATE_FAILURE", "A driver is in an inconsistent power state."],
-  ["0x00000024", "NTFS_FILE_SYSTEM", "A problem occurred in a file system driver."],
-  ["0x0000008E", "KERNEL_MODE_EXCEPTION_NOT_HANDLED", "A kernel-mode application generated an exception the handler did not catch."],
-];
+/* the stop codes come from the kernel's one table, so this page, the kernel,
+   the simulator and the screen saver always agree on what a code means */
+const STOPS: [string, string, string][] = (Object.keys(BUGCHECKS) as StopCode[]).map(
+  (c) => [c, BUGCHECKS[c].title, BUGCHECKS[c].reason] as [string, string, string],
+);
 const DRIVERS = ["nvlddmkm.sys", "iaStor.sys", "nvraid.sys", "ndis.sys", "usbhub.sys", "tcpip.sys", "dxgkrnl.sys"];
 
 export function FunFeatures() {

@@ -2383,6 +2383,10 @@ body.col-resize { cursor: col-resize; }
 
 /* ==================== Blue Screen of Death Simulator ==================== */
 .bsodsim { display: flex; flex-direction: column; height: 100%; background: #f0f4f9; }
+/* the common menu bar: 20 px high, flat until hot, with the shell's grey text */
+.bsim-menubar { display: flex; gap: 2px; padding: 1px 4px; background: linear-gradient(#fdfdfd, #f1f4f8); border-bottom: 1px solid #d7dee7; flex: none; }
+.bsim-menu { padding: 2px 9px 3px; font-size: 12px; color: #1b2b3c; border: 1px solid transparent; border-radius: 2px; cursor: default; }
+.bsim-menu:hover { background: linear-gradient(#f4fbff, #dceffb); border-color: #a6d4f2; }
 .bsim-head { display: flex; align-items: center; gap: 12px; padding: 12px 16px; background: linear-gradient(#fbfdff, #e6eef8); border-bottom: 1px solid #c3d2e4; }
 .bsim-head b { font-size: 15px; color: #123a6b; display: block; }
 .bsim-sub { font-size: 11.5px; color: #5a6b80; }
@@ -2396,8 +2400,16 @@ body.col-resize { cursor: col-resize; }
 .bsim-note { font-size: 11px; color: #6a7788; }
 .bsim-preview { margin-top: 14px; border: 1px solid #8c9cb0; border-radius: 4px; overflow: hidden; background: #0000aa; }
 .bsim-prev-bar { display: flex; align-items: center; justify-content: space-between; padding: 4px 8px; background: #dfe9f5; color: #2a3b52; font-size: 11.5px; border-bottom: 1px solid #8c9cb0; }
-.bsim-prev-screen { margin: 0; padding: 18px 22px; color: #fff; background: #0000aa; font: 12px/1.55 Consolas, "Lucida Console", monospace; white-space: pre-wrap; max-height: 300px; overflow: auto; }
-.bsim-status { display: flex; gap: 18px; padding: 5px 12px; background: #e6eef8; border-top: 1px solid #c3d2e4; font-size: 11px; color: #43536a; }
+.bsim-monitor { background: linear-gradient(#2b2f33, #14181b); padding: 10px 10px 22px; border-radius: 8px 8px 4px 4px; box-shadow: inset 0 0 0 1px #4a5055, 0 2px 6px rgba(0,0,0,.35); position: relative; }
+.bsim-monitor::after { content: ""; position: absolute; left: 50%; bottom: 6px; margin-left: -3px; width: 6px; height: 6px; border-radius: 50%; background: #6fe08a; box-shadow: 0 0 5px #6fe08a; }
+.bsim-prev-screen { margin: 0; padding: 14px 16px; color: #fff; background: #0000aa; font: 12px/14px "Lucida Console", "Lucida Sans Typewriter", Consolas, monospace; aspect-ratio: 4 / 3; overflow: auto; box-shadow: inset 0 0 0 1px #000; border-radius: 3px; }
+.bsim-prev-screen .bsod-inner { max-width: 620px; }
+.bsim-prev-screen .bsod-inner > p { margin: 0 0 11px; font-weight: 400; }
+/* the shell's status bar: a raised grey strip split into panes by 1 px rules */
+.bsim-status { display: flex; gap: 0; padding: 0; background: linear-gradient(#f4f7fb, #e3eaf3); border-top: 1px solid #c3d2e4; font-size: 11px; color: #43536a; flex: none; }
+.bsim-pane { padding: 5px 10px; border-right: 1px solid #cfd9e5; box-shadow: inset 1px 0 0 #fff; }
+.bsim-pane:first-child { box-shadow: none; }
+.bsim-pane-r { margin-left: auto; border-right: none; border-left: 1px solid #cfd9e5; }
 .bsim-about h3 { margin: 0 0 8px; font-size: 14px; color: #123a6b; }
 .bsim-about p { font-size: 12px; line-height: 1.6; color: #2c3a4d; margin: 0 0 10px; }
 .bsim-about code { background: #eef3fa; border: 1px solid #d3deeb; border-radius: 2px; padding: 1px 4px; font-size: 11px; }
@@ -2430,14 +2442,17 @@ body.col-resize { cursor: col-resize; }
 @keyframes ssphotofade { from { opacity: .2; transform: scale(1.03); } to { opacity: 1; transform: none; } }
 .ss-photo-cap { position: absolute; left: 24px; bottom: 20px; color: rgba(255,255,255,.55); font-size: 12px; }
 .ss-photo-empty { color: #aaa; font-size: 13px; max-width: 460px; text-align: center; line-height: 1.6; }
-/* BlueScreen .scr */
-.ss-bsod { background: #0000aa; color: #fff; cursor: none; }
-.ss-bs-inner { position: absolute; inset: 0; padding: 6vh 8vw; overflow: hidden; max-width: none; font: 13px/1.55 Consolas, "Lucida Console", monospace; }
-.ss-bsod p { margin: 0 0 12px; white-space: pre-wrap; }
-.ss-bs-title { font-weight: 700; }
-.ss-bs-stop { font-weight: 700; }
-.ss-bs-meta { color: #b7b7ff; font-size: 11.5px; }
-.ss-bs-hint { position: absolute; left: 8vw; bottom: 4vh; color: #adadff; font-size: 12px; }
+/* BlueScreen .scr — the same 640 px Lucida Console canvas as the real stop
+   screen, on the same #0000AA blue, with the same white, unbolded text. */
+.ss-bsod {
+  background: #0000aa; color: #fff; cursor: none;
+  font: 13px/15px "Lucida Console", "Lucida Sans Typewriter", Consolas, "Courier New", monospace;
+  padding: 24px 16px 24px 20px; text-align: left;
+}
+.ss-bs-frame { max-width: 640px; }
+.ss-bsod .bsod-inner > p { margin: 0 0 13px; font-weight: 400; }
+.ss-bs-meta { position: absolute; left: 20px; bottom: 18px; color: #9f9fef; font-size: 11px; }
+.ss-bs-hint { position: absolute; left: 20px; bottom: 4px; color: #adadff; font-size: 11px; }
 .ss-bs-boot { background: #000; color: #dfe8f5; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 26px; }
 .ss-bs-flag { display: grid; grid-template-columns: repeat(2, 26px); gap: 4px; transform: perspective(90px) rotateY(-8deg); }
 .ss-bs-flag i { width: 26px; height: 20px; border-radius: 2px; }

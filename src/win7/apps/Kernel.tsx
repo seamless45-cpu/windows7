@@ -9,7 +9,7 @@ import React, { useMemo, useState } from "react";
 import { Win, useStore, setState, getState, reboot, bugCheck, notify, lsGet, lsSet, msgBox } from "../store";
 import { MenuBar, Btn, Tabs } from "../ui";
 import { Icon } from "../icons";
-import { DRIVERS, SERVICES, BOOT_STAGES, bootKernel, BUGCHECKS, type StopCode } from "../kernel";
+import { DRIVERS, SERVICES, BOOT_STAGES, bootKernel, BUGCHECKS, stopInfo, type StopCode } from "../kernel";
 
 const GROUPS = ["Boot Bus Extender", "System Bus Extender", "SCSI miniport", "Port", "Primary disk", "File system", "Keyboard", "Pointer", "Network", "Display"];
 const START_LABEL = { 0: "Boot", 1: "System", 3: "Manual" } as const;
@@ -46,7 +46,7 @@ export function SystemDiagnostics({ win }: { win: Win }) {
             <div className="kern-head">
               <Icon name="taskmgr" size={32} />
               <div>
-                <b>Boot state: {boot.ok ? "completed" : `failed — ${BUGCHECKS[boot.stop!].title}`}</b>
+                <b>Boot state: {boot.ok ? "completed" : `failed — ${stopInfo(boot.stop!).title}`}</b>
                 <p className="cp-desc">Simulated total boot time {boot.ms} ms · {log.length} kernel log lines{safeMode ? " · Safe Mode" : ""}{broken ? ` · forced failure: ${broken}` : ""}</p>
               </div>
             </div>
@@ -98,8 +98,8 @@ export function SystemDiagnostics({ win }: { win: Win }) {
             {(Object.keys(BUGCHECKS) as StopCode[]).map((c) => (
               <label key={c} className={"kern-code" + (stop === c ? " on" : "")}>
                 <input type="radio" name="stop" checked={stop === c} onChange={() => setStop(c)} />
-                <b>{c}</b> {BUGCHECKS[c].title}
-                <span>{BUGCHECKS[c].reason}</span>
+                <b>{c}</b> {stopInfo(c).title}
+                <span>{stopInfo(c).reason}</span>
               </label>
             ))}
             <div className="kern-foot">

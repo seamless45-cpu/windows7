@@ -33,26 +33,19 @@
  *    Reliability Monitor show it afterwards.
  */
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { Win, useStore, lsGet, lsSet, bugCheck, reboot, notify, mkfile, setSettings, msgBox } from "../store";
+import { Win, useStore, lsGet, lsSet, bugCheck, reboot, notify, mkfile, setSettings, msgBox, showMenu, closeWin } from "../store";
 import { Btn, Check, GroupBox, Radio, Tabs } from "../ui";
 import { Icon } from "../icons";
-import { BUGCHECKS, DRIVERS, logEvent, type StopCode } from "../kernel";
+import { StopScreen } from "../bsod";
+import { BUGCHECKS, DRIVERS, logEvent, stopInfo, type StopCode } from "../kernel";
 import { playSys } from "../sound";
 
-/** Stop codes Windows 7 actually raises that the boot kernel does not model. */
-const EXTRA_STOPS: { code: string; title: string; reason: string; driver?: string }[] = [
-  { code: "0x000000E2", title: "MANUALLY_INITIATED_CRASH", reason: "The user deliberately initiated a crash dump from a debugger or from the keyboard (Ctrl+ScrollLock with CrashOnCtrlScroll).", driver: "i8042prt.sys" },
-  { code: "0x0000009F", title: "DRIVER_POWER_STATE_FAILURE", reason: "A driver is in an inconsistent power state — usually raised on sleep or hibernate.", driver: "nvlddmkm.sys" },
-  { code: "0x0000007E", title: "SYSTEM_THREAD_EXCEPTION_NOT_HANDLED", reason: "A system thread generated an exception that the error handler did not catch.", driver: "nvlddmkm.sys" },
-  { code: "0x00000024", title: "NTFS_FILE_SYSTEM", reason: "A problem occurred in ntfs.sys — usually a damaged volume or a failing disk.", driver: "ntfs.sys" },
-  { code: "0x000000D1", title: "DRIVER_IRQL_NOT_LESS_OR_EQUAL", reason: "A driver accessed pageable memory at a process IRQL that was too high.", driver: "ndis.sys" },
-  { code: "0x0000008E", title: "KERNEL_MODE_EXCEPTION_NOT_HANDLED", reason: "A kernel-mode program generated an exception the handler did not catch.", driver: "dxgkrnl.sys" },
-];
-
-const ALL_STOPS = [
-  ...Object.entries(BUGCHECKS).map(([code, v]) => ({ code, title: v.title, reason: v.reason })),
-  ...EXTRA_STOPS,
-];
+/**
+ * Every stop code the build knows, in the same order as the kernel's table.
+ * The codes themselves live in `kernel.ts` so the kernel, the diagnostic page,
+ * the simulator and the screen saver can never disagree about what 0xE2 means.
+ */
+const ALL_STOPS = (Object.keys(BUGCHECKS) as StopCode[]).map((code) => ({ code, ...BUGCHECKS[code] }));
 
 const DRIVER_FILES = DRIVERS.map((d) => d.file);
 
@@ -60,7 +53,6 @@ const DRIVER_FILES = DRIVERS.map((d) => d.file);
 const ARM_KEY = "win7.crashonctrlscroll";
 
 export function BSODSimulator({ win }: { win: Win }) {
-  void win;
   const s = useStore((st) => st.settings);
   const [tab, setTab] = useState("Stop screen");
   const [stop, setStop] = useState<string>("0x0000007E");
@@ -77,7 +69,7 @@ export function BSODSimulator({ win }: { win: Win }) {
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const mem = (navigator as unknown as { deviceMemory?: number }).deviceMemory || 8;
 
-  const info = ALL_STOPS.find((x) => x.code === stop) || ALL_STOPS[0];
+  const info = ALL_STOPS.find((x) => x.code === stop) || { code: stop, ...stopInfo(stop) };
 
   useEffect(() => { lsSet("win7.bsod.dump", dump); }, [dump]);
   useEffect(() => { lsSet("win7.bsod.countdown", countdown); }, [countdown]);
@@ -111,29 +103,13 @@ export function BSODSimulator({ win }: { win: Win }) {
 
   useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
 
-  /* the stop screen itself, rendered at the real proportions */
-  const stopScreen = useMemo(() => {
-    const lines: string[] = [
-      "A problem has been detected and Windows has been shut down to prevent damage to your computer.",
-      "",
-      info.title,
-      "",
-      "If this is the first time you've seen this Stop error screen, restart your computer. If this screen appears again, follow these steps:",
-      "",
-      "Check to make sure any new hardware or software is properly installed. If this is a new installation, ask your hardware or software manufacturer for any Windows updates you might need.",
-      "",
-      "If problems continue, disable or remove any newly installed hardware or software. Disable BIOS memory options such as caching or shadowing. If you need to use Safe Mode to remove or disable components, restart your computer, press F8 to select Advanced Startup Options, and then select Safe Mode.",
-      "",
-      "Technical information:",
-      "",
-      `*** STOP: ${stop} (${params.join(", ")})`,
-      "",
-      `*** ${driver} - Address FFFFF88008883F80 base at FFFFF88001248000, DateStamp 4a5bc14f`,
-      "",
-      ...(dump ? ["Collecting data for crash dump ...", "Initializing disk for crash dump ...", "Beginning dump of physical memory.", "Dumping physical memory to disk: 100", "Physical memory dump complete.", "Contact your system admin or technical support group for further assistance."] : []),
-    ];
-    return lines.join("\n");
-  }, [info.title, stop, params, driver, dump]);
+  /* the preview runs the real stop screen's own countdown */
+  const [previewPct, setPreviewPct] = useState(100);
+  useEffect(() => {
+    if (!preview) return;
+    const iv = setInterval(() => setPreviewPct((n) => (n >= 100 ? 100 : n + 5)), 60);
+    return () => clearInterval(iv);
+  }, [preview]);
 
   const randomise = () => {
     const x = ALL_STOPS[Math.floor(Math.random() * ALL_STOPS.length)];
@@ -167,15 +143,62 @@ export function BSODSimulator({ win }: { win: Win }) {
     notify({ title: "Blue Screen of Death Simulator", text: "The BlueScreen screen saver now uses this stop code. Screen Saver Settings lists it as BlueScreen.", icon: "info" });
   };
 
+  /* The menu bar really works: File opens a dump / writes one and closes the
+     window, Edit resets the code, View toggles the preview, Tools arms the
+     keyboard crash and Help shows the About page. */
+  const openMenu = (name: string, e: React.MouseEvent) => {
+    const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    const at = { x: r.left, y: r.bottom + 1 };
+    if (name === "File") showMenu(at, [
+      { label: "New stop code…", icon: "bsod", onClick: () => setTab("Stop screen") },
+      { label: "Write MEMORY.DMP", icon: "file", onClick: writeDump },
+      { label: "Select in the screen saver", icon: "appearance", onClick: applySaver },
+      { sep: true },
+      // inside Control Panel this page is a property sheet, so File > Close
+      // must not close the Control Panel host window
+      { label: "Close", icon: "error", onClick: () => { if (win.id !== "cp") closeWin(win.id); } },
+    ]);
+    else if (name === "Edit") showMenu(at, [
+      { label: "Randomise the stop code", icon: "bsod", onClick: randomise },
+      { label: "Reset the four parameters", icon: "file", onClick: () => setParams(["0x00000000", "0x00000000", "0x00000000", "0x00000000"]) },
+    ]);
+    else if (name === "View") showMenu(at, [
+      { label: preview ? "Hide the preview" : "Show the preview", icon: "appearance", onClick: () => { setPreviewPct(0); setPreview(!preview); } },
+      { sep: true },
+      { label: "Stop screen", onClick: () => setTab("Stop screen") },
+      { label: "Crash", onClick: () => setTab("Crash") },
+      { label: "Screen saver", onClick: () => setTab("Screen saver") },
+    ]);
+    else if (name === "Tools") showMenu(at, [
+      { label: armed ? "Disarm Ctrl+ScrollLock" : "Arm Ctrl+ScrollLock", icon: "keyboard", onClick: () => setArmed(!armed) },
+      { label: armedLeft === null ? `Crash in ${delay} seconds` : "Cancel the scheduled crash", icon: "clock", onClick: () => setArmedLeft(armedLeft === null ? delay : null) },
+      { sep: true },
+      { label: "Crash now", icon: "bsod", onClick: crashNow },
+    ]);
+    else showMenu(at, [
+      { label: "About Blue Screen of Death Simulator", icon: "help", onClick: () => setTab("About") },
+    ]);
+  };
+
   return (
     <div className="bsodsim">
+      {/* Every Windows 7 program has the same chrome: a menu bar under the
+          title, then the content, then a multi-pane status bar. The simulator
+          follows that shell rather than inventing a toolbar of its own. */}
+      <div className="bsim-menubar">
+        <div className="bsim-menu" onClick={(e) => openMenu("File", e)}>File</div>
+        <div className="bsim-menu" onClick={(e) => openMenu("Edit", e)}>Edit</div>
+        <div className="bsim-menu" onClick={(e) => openMenu("View", e)}>View</div>
+        <div className="bsim-menu" onClick={(e) => openMenu("Tools", e)}>Tools</div>
+        <div className="bsim-menu" onClick={(e) => openMenu("Help", e)}>Help</div>
+      </div>
       <div className="bsim-head">
         <Icon name="bsod" size={40} />
         <div>
           <b>Blue Screen of Death Simulator</b>
-          <span className="bsim-sub">bsod.exe · models Sysinternals BlueScreen (BLUESCRN.SCR) and the Ctrl+ScrollLock kernel crash</span>
+          <span className="bsim-sub">Reproduces a Windows 7 bug check, its crash dump and the boot that follows it</span>
         </div>
-        <div className="bsim-badge">Windows 7 Ultimate · Build 7601</div>
+        <div className="bsim-badge">Windows 7 Ultimate · Build 7601 · Service Pack 1</div>
       </div>
       <Tabs tabs={["Stop screen", "Crash", "Screen saver", "About"]} value={tab} onChange={setTab} />
       <div className="bsim-body">
@@ -210,8 +233,17 @@ export function BSODSimulator({ win }: { win: Win }) {
             </div>
             {preview && (
               <div className="bsim-preview">
-                <div className="bsim-prev-bar"><span>Preview</span><Btn onClick={() => setPreview(false)}>Close preview</Btn></div>
-                <pre className="bsim-prev-screen">{stopScreen}</pre>
+                <div className="bsim-prev-bar">
+                  <span>Preview — the 640 × 480 text canvas, as the hardware draws it</span>
+                  <Btn onClick={() => setPreview(false)}>Close preview</Btn>
+                </div>
+                {/* the real stop screen is a 640x480 mode, so the preview is a
+                    4:3 monitor with the same blue and the same font */}
+                <div className="bsim-monitor">
+                  <div className="bsim-prev-screen">
+                    <StopScreen stop={stop} driver={driver} params={params} pct={dump ? previewPct : 100} showDump={dump} />
+                  </div>
+                </div>
               </div>
             )}
           </>
@@ -269,9 +301,9 @@ export function BSODSimulator({ win }: { win: Win }) {
         )}
       </div>
       <div className="bsim-status">
-        <span>{armed ? "Ctrl+ScrollLock armed (0xE2)" : "Ctrl+ScrollLock not armed"}</span>
-        <span>{armedLeft !== null ? `Scheduled crash in ${armedLeft}s` : "No crash scheduled"}</span>
-        <span>Stop code {stop} · {driver}</span>
+        <span className="bsim-pane">{armed ? "Ctrl+ScrollLock armed (0xE2 MANUALLY_INITIATED_CRASH)" : "Ctrl+ScrollLock not armed"}</span>
+        <span className="bsim-pane">{armedLeft !== null ? `Crash scheduled: ${armedLeft}s` : "No crash scheduled"}</span>
+        <span className="bsim-pane bsim-pane-r">{stop} · {driver}</span>
       </div>
     </div>
   );

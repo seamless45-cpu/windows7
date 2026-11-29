@@ -125,7 +125,16 @@ export const SERVICES = [
   ["wuauserv|Windows Update", "Enables detection of updates", true],
 ] as const;
 
-/** Stop codes the bug check can report, with Windows 7's own wording. */
+/**
+ * Stop codes the bug check can report, with Windows 7's own wording.
+ *
+ * The second group are the codes the stop screen's own tools raise: 0xE2 is the
+ * one the keyboard's Ctrl+ScrollLock handler produces, 0x9F is what a driver in
+ * a bad power state produces on sleep/hibernate, and the rest are the ordinary
+ * driver/fault codes. Keeping them here — rather than in one app — means every
+ * caller (the kernel, the diagnostic page, the simulator, the screen saver) can
+ * always resolve a code it is handed.
+ */
 export const BUGCHECKS = {
   "0x0000007B": { title: "INACCESSIBLE_BOOT_DEVICE", reason: "The boot device is no longer accessible. A driver may have failed to load, or the disk controller changed." },
   "0x0000000A": { title: "IRQL_NOT_LESS_OR_EQUAL", reason: "A kernel-mode process or driver attempted to access memory at an invalid IRQL." },
@@ -133,8 +142,23 @@ export const BUGCHECKS = {
   "0x000000C2": { title: "BAD_POOL_CALLER", reason: "A kernel-mode process or driver incorrectly attempted to free an already-free allocation." },
   "0x0000003B": { title: "SYSTEM_SERVICE_EXCEPTION", reason: "An exception occurred while executing a routine that transitions from non-privileged to privileged code." },
   "0x000000ED": { title: "UNMOUNTABLE_BOOT_VOLUME", reason: "The kernel could not mount the boot volume — the file system may be damaged." },
+  "0x000000E2": { title: "MANUALLY_INITIATED_CRASH", reason: "The user deliberately initiated a crash dump from a debugger or from the keyboard (Ctrl+ScrollLock with CrashOnCtrlScroll)." },
+  "0x0000009F": { title: "DRIVER_POWER_STATE_FAILURE", reason: "A driver is in an inconsistent power state — usually raised on sleep or hibernate." },
+  "0x0000007E": { title: "SYSTEM_THREAD_EXCEPTION_NOT_HANDLED", reason: "A system thread generated an exception that the error handler did not catch." },
+  "0x0000001E": { title: "KMODE_EXCEPTION_NOT_HANDLED", reason: "A kernel-mode program generated an exception that the error handler did not catch." },
+  "0x000000D1": { title: "DRIVER_IRQL_NOT_LESS_OR_EQUAL", reason: "A driver accessed pageable memory at a process IRQL that was too high." },
+  "0x00000024": { title: "NTFS_FILE_SYSTEM", reason: "A problem occurred in ntfs.sys — usually a damaged volume or a failing disk." },
+  "0x0000008E": { title: "KERNEL_MODE_EXCEPTION_NOT_HANDLED", reason: "A kernel-mode application generated an exception the handler did not catch." },
+  "0x00000077": { title: "KERNEL_STACK_INPAGE_ERROR", reason: "A page of kernel data could not be read from the paging file — a failing disk or bad RAM." },
+  "0x000000F4": { title: "CRITICAL_OBJECT_TERMINATION", reason: "A process critical to the system (wininit, csrss or smss) exited unexpectedly." },
+  "0x00000124": { title: "WHEA_UNCORRECTABLE_ERROR", reason: "The hardware reported an uncorrectable error — a failed CPU, memory or PCIe component." },
+  "0x000000FE": { title: "BUGCODE_USB_DRIVER", reason: "The USB stack detected an error the USB port driver could not report." },
+  "0x000000D5": { title: "DRIVER_PAGE_FAULT_IN_FREED_SPECIAL_POOL", reason: "A driver touched memory it had already freed." },
 } as const;
 export type StopCode = keyof typeof BUGCHECKS;
+
+/** Anything a caller may hand the bug check: a known code, or an unknown one. */
+export type StopCodeLike = StopCode | (string & {});
 
 export interface BootResult {
   ok: boolean;
@@ -181,9 +205,14 @@ export function bootKernel(opts: { safeMode?: boolean; brokenDriver?: string } =
 /** Total simulated boot time in ms, used to pace the boot screen. */
 export const bootDuration = (safeMode = false) => bootKernel({ safeMode }).ms;
 
+/** Look up a stop code's title/reason, tolerating codes this build has never heard of. */
+export function stopInfo(stop: StopCodeLike) {
+  return BUGCHECKS[stop as StopCode] ?? { title: "UNKNOWN_STOP_CODE", reason: `Windows reported the stop code ${stop}; this build has no description for it.` };
+}
+
 /** Format the blue-screen block the way Windows 7 prints it. */
-export function bugcheckText(stop: StopCode, driver?: string, extra?: string) {
-  const info = BUGCHECKS[stop];
+export function bugcheckText(stop: StopCodeLike, driver?: string, extra?: string) {
+  const info = stopInfo(stop);
   return [
     `*** STOP: ${stop} (0x${(Math.random() * 0xffffffff) >>> 0}\`${(Math.random() * 0xffffffff) >>> 0})`,
     "",

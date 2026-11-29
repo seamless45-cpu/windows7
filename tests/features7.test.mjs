@@ -160,21 +160,34 @@ check("Authorization Manager is implemented", /export function AuthorizationMana
 /* ------------------------------------- Blue Screen of Death Simulator (bsod) */
 const bsim = await src("src/win7/apps/BSODSim.tsx");
 const css2 = await src("src/app/win7-apps.css");
+const kernelSrc = await src("src/win7/kernel.ts");
 const sys = await src("src/win7/system.tsx");
 const savers = await src("src/win7/Screensavers.tsx");
 check("the BSOD simulator is a registered app", /\bbsod: \{ title: "Blue Screen of Death Simulator"/.test(registry) && /bsod: BSODSimulator/.test(appmap));
 check("Run accepts bsod / crashsim", /lc === "crashsim"/.test(store) && /bsod: "bsod"/.test(store));
-check("the simulator offers stop codes beyond the kernel's own", /MANUALLY_INITIATED_CRASH/.test(bsim) && /DRIVER_POWER_STATE_FAILURE/.test(bsim));
+// every stop code lives in the kernel's table, so the simulator, the diagnostic
+// page, the real stop screen and the screen saver cannot disagree about a code
+check("the kernel knows the crash-only stop codes too", /MANUALLY_INITIATED_CRASH/.test(kernelSrc) && /DRIVER_POWER_STATE_FAILURE/.test(kernelSrc));
+check("unknown stop codes still resolve to a title", /export function stopInfo/.test(kernelSrc) && /UNKNOWN_STOP_CODE/.test(kernelSrc));
 check("the simulator models the i8042prt CrashOnCtrlScroll trick", /CrashOnCtrlScroll/.test(bsim) && /i8042prt/.test(bsim));
 check("the simulator can write MEMORY.DMP and log BugCheck 1001", /MEMORY\.DMP/.test(bsim) && /BugCheck", 1001/.test(bsim));
 check("the simulator can crash the session for real", /bugCheck\(stop, driver\)/.test(bsim));
 check("the simulator previews the exact stop screen", /bsim-prev-screen/.test(bsim) && /Collecting data for crash dump/.test(bsim));
 check("the simulator feeds the BlueScreen screen saver", /screensaver: "bluescreen"/.test(bsim));
 /* the real Windows 7 stop screen: full paragraph block, four parameters */
-check("the stop screen prints the full Win 7 paragraph block", /Disable BIOS memory options such as caching or shadowing/.test(sys) && /press F8 to select Advanced Startup Options/.test(sys));
-check("the STOP line prints four hex parameters", /crashParams/.test(store) && /params\.join\(", "\)/.test(sys));
-check("the stop screen dumps physical memory and restarts", /Dumping physical memory to disk/.test(sys) && /Physical memory dump complete/.test(sys));
-check("the BSOD names the failing module with its base address", /base at FFFFF880/.test(sys));
+const bsodSrc = await src("src/win7/bsod.tsx");
+check("the stop screen prints the full Win 7 paragraph block", /Disable BIOS memory options such as caching or shadowing/.test(bsodSrc) && /press F8 to select Advanced Startup Options/.test(bsodSrc) && /A problem has been detected and Windows has been shut down/.test(bsodSrc));
+check("the STOP line prints four hex parameters", /crashParams/.test(store) && /params\.join\(", "\)/.test(bsodSrc));
+check("the stop screen dumps physical memory and restarts", /Dumping physical memory to disk/.test(bsodSrc) && /Physical memory dump complete/.test(bsodSrc));
+// one component prints the screen for the bug check, the saver and the preview
+check("the real screen, the saver and the preview share one stop-screen component", /export function StopScreen/.test(bsodSrc) && /<StopScreen /.test(sys) && /<StopScreen /.test(savers) && /<StopScreen /.test(bsim));
+check("the BSOD names the failing module with its base address", /base at FFFFF8/.test(bsodSrc));
+check("the stop screen uses Lucida Console on the 640 px canvas", /Lucida Console/.test(css) && /max-width: 640px/.test(css));
+// the crash sound: the audio device loops its last buffer, or the PC speaker beeps
+const snd = await src("src/win7/sound.ts");
+check("the crash sound loops the frozen audio buffer", /startBlueScreenStutter/.test(snd) && /src\.loop = true/.test(snd));
+check("the crash sound falls back to the stuck 900 Hz PC-speaker buzz", /beep\.frequency\.value = 900/.test(snd) && /gate\.frequency\.value = 48/.test(snd));
+check("the crash sound silences every other voice", /setTargetAtTime\(0\.0006/.test(snd));
 check("Control Panel and the Start menu list the simulator", /bsod: \{ title: "Blue Screen of Death Simulator"/.test(cp) && /app\("bsod", "Blue Screen of Death Simulator"\)/.test(menu));
 
 /* ----------------------------------------------------- hibernate (Win 7) */
@@ -206,6 +219,11 @@ check("jump lists use the Aero glass panel and section rules", /\.jl-sec \{[\s\S
 check("windows open over 225 ms and close over 155 ms, both linear in DWM's terms", /animation: winopen \.225s/.test(css) && /\.win\.closing \{[^}]*\.155s/.test(css));
 check("the secure-desktop fade is linear each way", /\.fade-black\.out \{ animation: fadeto \.26s linear/.test(css) && /\.fade-black\.in \{ animation: fadefrom \.3s linear/.test(css));
 check("the caption lights up just after the frame", /\.win \.w-title, \.win \.w-btns \{ animation: captionin \.26s linear \.04s both/.test(css));
+
+/* the simulator's own chrome follows the shell's */
+check("the simulator has a working menu bar", /className="bsim-menubar"/.test(bsim) && /showMenu\(at, \[/.test(bsim));
+check("the simulator has the shell's multi-pane status bar", /bsim-pane/.test(bsim) && /bsim-pane-r/.test(css2));
+check("the preview is a 4:3 monitor on the real blue", /bsim-monitor/.test(bsim) && /aspect-ratio: 4 \/ 3/.test(css2));
 
 console.log(failures ? `\n${failures} check(s) failed` : "\nall checks passed");
 process.exit(failures ? 1 : 0);
