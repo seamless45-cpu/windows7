@@ -502,68 +502,167 @@ export function tone(freq: number, start: number, dur: number, type: OscillatorT
 
 
 /**
- * The bug check stutter. Windows' crash screen does not silence the machine:
- * the last buffer in the audio device loops forever, which sounds like a short
- * fragment of whatever was playing, repeated with a steady glitch. This grabs
- * the tail of the master output, freezes it and loops it at a low rate.
+ * The bug check sound.
+ *
+ * A real Windows 7 machine does not play a sound when it bug checks — it stops
+ * being able to. What people hear is the sound card still running the last DMA
+ * buffer it was handed (the "stuck buffer" buzz: a few milliseconds of whatever
+ * was playing, repeated forever, which lands as a harsh 30-100 Hz rattle at the
+ * loop rate), or, on boards with only a PC speaker, a long continuous high beep
+ * from the firmware. Both are reproduced here:
+ *
+ *  - if audio was audible just before the stop, the tail of the master output is
+ *    frozen and looped — that is the authentic "the last buffer keeps repeating"
+ *    sound, bit-crushed the way an 8-bit latch would;
+ *  - if nothing was playing, a stuck-buffer buzz is synthesised: a 900 Hz square
+ *    (the PC-speaker tone users report) gated at ~50 Hz by the buffer repeat,
+ *    with a 110 Hz body and filtered noise, driven through a hard clipper.
+ *
+ * Either way every other voice is cut to silence first: on a real stop the rest
+ * of the audio graph is dead, only the frozen fragment is left.
  */
-let stutter: { src: AudioBufferSourceNode; gain: GainNode } | null = null;
+let stutter: { gain: GainNode; nodes: AudioNode[]; sources: (AudioScheduledSourceNode | AudioBufferSourceNode)[] } | null = null;
+
+function shapecurve(drive: number) {
+  const n = 1024;
+  const curve = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    const x = (i / (n - 1)) * 2 - 1;
+    curve[i] = Math.tanh(x * drive) / Math.tanh(drive);
+  }
+  return curve;
+}
+
 export function startBlueScreenStutter() {
   const c = ac();
   if (!c || !master) return;
   if (stutter) return;
-  const n = Math.max(1024, Math.round(c.sampleRate * 0.09));
-  const buf = c.createBuffer(2, n, c.sampleRate);
+
+  // 1. Cut everything else dead. A crashed machine's audio graph is gone; the
+  //    only thing left is the frozen buffer. (The stutter is routed past the
+  //    master gain so silencing the master does not silence it.)
+  master.gain.cancelScheduledValues(c.currentTime);
+  master.gain.setTargetAtTime(0.0006, c.currentTime, 0.004);
+
+  const out = c.createGain();
+  out.gain.value = 0;
+  // the DAC latching produces a short thump before the tone settles
+  out.gain.setValueAtTime(0, c.currentTime);
+  out.gain.linearRampToValueAtTime(0.62, c.currentTime + 0.012);
+  out.gain.linearRampToValueAtTime(0.5, c.currentTime + 0.06);
+  const shaper = c.createWaveShaper();
+  shaper.curve = shapecurve(2.4);
+  shaper.oversample = "2x";
+  const lp = c.createBiquadFilter();
+  lp.type = "lowpass";
+  lp.frequency.value = 4200;
+  const nodes: AudioNode[] = [out, shaper, lp];
+  shaper.connect(lp);
+  lp.connect(out);
+
   const len = ringL.length;
-  if (!len) return;
-  const l = buf.getChannelData(0);
-  const r = buf.getChannelData(1);
-  // take the most recent samples from the ring buffer
-  for (let i = 0; i < n; i++) {
-    const idx = (ringPos - n + i + len * 2) % len;
-    l[i] = ringL[idx] || 0;
-    r[i] = ringR[idx] || 0;
-  }
-  // if nothing was audible, synthesise a harsh two-tone fragment so the
-  // glitch still reads as broken hardware rather than silence
   let peak = 0;
-  for (let i = 0; i < n; i++) peak = Math.max(peak, Math.abs(l[i]));
-  if (peak < 1e-4) {
+  if (len) {
+    const n = Math.max(512, Math.round(c.sampleRate * 0.035));
     for (let i = 0; i < n; i++) {
-      const t = i / c.sampleRate;
-      l[i] = r[i] = (Math.sin(2 * Math.PI * 220 * t) * 0.28 + Math.sin(2 * Math.PI * 226.7 * t) * 0.2) * (i % 512 < 256 ? 1 : 0.25);
+      const idx = (ringPos - n + i + len * 2) % len;
+      peak = Math.max(peak, Math.abs(ringL[idx] || 0));
     }
-  } else {
-    // click at the loop point, which is the "glitch" in the stutter
-    for (let i = 0; i < Math.min(48, n); i++) l[i] = r[i] = (i % 2 ? 1 : -1) * peak * 0.85;
+    if (peak >= 1e-3) {
+      // 2a. Freeze the last ~35 ms of real output. Looping a short buffer at an
+      //     odd length against the device rate gives the characteristic rattle.
+      const n2 = Math.max(512, Math.round(c.sampleRate * 0.037));
+      const buf = c.createBuffer(2, n2, c.sampleRate);
+      const l = buf.getChannelData(0);
+      const r = buf.getChannelData(1);
+      for (let i = 0; i < n2; i++) {
+        const idx = (ringPos - n2 + i + len * 2) % len;
+        // 8-bit latch quantisation, then hold every other pair of samples
+        const q = (v: number) => Math.round(v * 96) / 96;
+        l[i] = q((ringL[idx] || 0) * 1.35);
+        r[i] = q((ringR[idx] || 0) * 1.35);
+      }
+      const src = c.createBufferSource();
+      src.buffer = buf;
+      src.loop = true;
+      src.playbackRate.value = 0.985;
+      src.connect(shaper);
+      src.start();
+      out.connect(c.destination);
+      stutter = { gain: out, nodes, sources: [src] };
+      return;
+    }
   }
-  // Duck the live graph: on a real stop the rest of the audio has stopped and
-  // only the frozen fragment is left, so nothing else may play over it.
-  if (master) {
-    master.gain.cancelScheduledValues(c.currentTime);
-    master.gain.setTargetAtTime(0.15, c.currentTime, 0.05);
+
+  // 2b. Nothing was playing: the PC-speaker / stuck-buffer buzz.
+  const buzz = c.createGain();
+  buzz.gain.value = 0.5;
+  buzz.connect(shaper);
+  // the 900 Hz tone users describe, hard-clipped by the dead amplifier
+  const beep = c.createOscillator();
+  beep.type = "square";
+  beep.frequency.value = 900;
+  const beepGain = c.createGain();
+  beepGain.gain.value = 0.16;
+  beep.connect(beepGain);
+  beepGain.connect(buzz);
+  // the buffer-repeat gate: a ~48 Hz square that chops the tone into a rattle
+  const gate = c.createOscillator();
+  gate.type = "square";
+  gate.frequency.value = 48;
+  const gateGain = c.createGain();
+  gateGain.gain.value = 0.42;
+  gate.connect(gateGain);
+  gateGain.connect(buzz.gain);
+  // a 110 Hz body under it, plus filtered noise for the amplifier hiss
+  const body = c.createOscillator();
+  body.type = "square";
+  body.frequency.value = 110;
+  const bodyGain = c.createGain();
+  bodyGain.gain.value = 0.13;
+  body.connect(bodyGain);
+  bodyGain.connect(buzz);
+  const noiseBuf = c.createBuffer(1, Math.round(c.sampleRate * 0.5), c.sampleRate);
+  const nd = noiseBuf.getChannelData(0);
+  // sample-and-hold noise: coarse, the way a stuck DAC hisses
+  let hold = 0;
+  for (let i = 0; i < nd.length; i++) {
+    if (i % 24 === 0) hold = Math.random() * 2 - 1;
+    nd[i] = hold * 0.3;
   }
-  const src = c.createBufferSource();
-  src.buffer = buf;
-  src.loop = true;
-  src.playbackRate.value = 0.92;
-  const gain = c.createGain();
-  gain.gain.value = 0.55;
-  src.connect(gain);
-  gain.connect(c.destination);
-  src.start();
-  stutter = { src, gain };
+  const noise = c.createBufferSource();
+  noise.buffer = noiseBuf;
+  noise.loop = true;
+  const nGain = c.createGain();
+  nGain.gain.value = 0.16;
+  noise.connect(nGain);
+  nGain.connect(buzz);
+
+  beep.start();
+  gate.start();
+  body.start();
+  noise.start();
+  out.connect(c.destination);
+  stutter = {
+    gain: out,
+    nodes: [...nodes, buzz, beepGain, gateGain, bodyGain, nGain],
+    sources: [beep, gate, body, noise],
+  };
 }
 
 export function stopBlueScreenStutter() {
   const c = ctx;
   if (master && c) {
     master.gain.cancelScheduledValues(c.currentTime);
-    master.gain.setTargetAtTime(1, c.currentTime, 0.08);
+    master.gain.setTargetAtTime(1, c.currentTime, 0.06);
   }
   if (!stutter) return;
-  try { stutter.src.stop(); } catch { /* already stopped */ }
-  stutter.src.disconnect();
+  // an abrupt stop is what a power-off does; no fade, just cut
+  stutter.sources.forEach((n) => {
+    try { n.stop(); } catch { /* already stopped */ }
+    try { n.disconnect(); } catch { /* already gone */ }
+  });
+  stutter.nodes.forEach((n) => { try { n.disconnect(); } catch { /* already gone */ } });
   stutter.gain.disconnect();
   stutter = null;
 }

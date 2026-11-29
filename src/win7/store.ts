@@ -1789,6 +1789,11 @@ export function crashParams(stop: string, driver = "ntoskrnl.exe", seed = 0) {
 }
 
 export function bugCheck(stop: string, driver?: string) {
+  /* Nothing that reaches the stop screen may be undefined: a caller can hand
+     over any code string, and an old save can carry an empty one. Normalise
+     first, so the screen always has a code, a title and four parameters. */
+  const code = (stop || "").toString().trim() || "0x0000007E";
+  if (code !== stop) stop = code;
   const text = bugcheckText(stop as StopCode, driver);
   logEvent("Critical", EVENT_IDS.bugCheck.source, EVENT_IDS.bugCheck.id, `${EVENT_IDS.bugCheck.text} Stop code ${stop}${driver ? ` (${driver})` : ""}.`);
   if (driver) logEvent("Error", EVENT_IDS.driverFail.source, 7000, EVENT_IDS.driverFail.text.replace("%s", driver), "System");

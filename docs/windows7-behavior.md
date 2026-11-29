@@ -646,3 +646,35 @@ a per-saver settings panel for every saver.
   after the frame opens, the secure-desktop fade is linear in both directions (260 ms out,
   300 ms in), and every one of these is skipped when *Animate windows when minimizing and
   maximizing* is off.
+
+### The stop screen's own presentation (accuracy pass 2)
+
+- **One component, three callers.** `src/win7/bsod.tsx` exports `StopScreen`, and the real
+  bug check (`system.tsx`), the BlueScreen screen saver and the simulator's preview all render
+  it, so the three can never drift apart. `moduleLine()` builds the
+  `*** driver.sys - Address … base at …, DateStamp 4a5bc14f` line from the parameter pair.
+- **The hardware's canvas.** Vista and 7 draw the stop screen on a **640 × 480** text canvas in
+  **bitmap Lucida Console** (8 × 13 cell, 80 columns × 30 rows) on the one blue every build uses,
+  `#0000AA`, with plain white, **unbolded** text and a two-character margin; the block ends where
+  the text ends and is not centred or stretched on a bigger display. `win7.css` now matches: 640 px
+  column, `Lucida Console` first in the stack, 13 px/15 px, no bold anywhere, and the dump counter
+  in tabular figures because the hardware repaints it in place. The simulator previews it inside a
+  4:3 monitor (`.bsim-monitor`).
+- **Stop codes live in one table.** `BUGCHECKS` in `kernel.ts` now also carries 0xE2, 0x9F, 0x7E,
+  0x1E, 0xD1, 0x24, 0x8E, 0x77, 0xF4, 0x124, 0xFE and 0xD5, and `stopInfo()` resolves any code —
+  including one this build has never heard of — to a title, so nothing can read `.title` off
+  `undefined`. `bugCheck()` also normalises an empty or missing code before it reaches the screen.
+- **The crash sound** (`sound.ts`, `startBlueScreenStutter`). A machine that bug checks does not
+  *play* an alert — it stops. What is heard is the sound card still running the last DMA buffer it
+  was handed: a few milliseconds of whatever was playing, repeated forever, which lands as a harsh
+  30–100 Hz rattle; boards with only a PC speaker instead emit a long continuous high beep. Both are
+  now modelled: the last ~35 ms of master output is frozen, 8-bit quantised, hard-clipped and looped
+  at an odd rate; if nothing was playing, a stuck-buffer buzz is synthesised from a 900 Hz square
+  (the tone users report), gated at 48 Hz by the buffer repeat, with a 110 Hz body and
+  sample-and-hold noise, through a `tanh` clipper and a 4.2 kHz lowpass. Every other voice is faded
+  to silence in 4 ms first, and the stutter is routed past the master gain so that silencing works
+  without silencing it.
+- **The app's chrome.** The simulator now has the shell's own furniture: a working **menu bar**
+  (File / Edit / View / Tools / Help, all backed by `showMenu`), a header with its title and build
+  string, and the multi-pane **status bar** (`Ctrl+ScrollLock` state · scheduled crash · current
+  code and driver).

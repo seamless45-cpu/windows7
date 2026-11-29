@@ -5,6 +5,7 @@ import { Icon, appIcon } from "./icons";
 import { BootAnimation } from "./BootAnimation";
 import { COMPONENTS } from "./appmap";
 import { bootKernel, BOOT_STAGES, BUGCHECKS, logEvent } from "./kernel";
+import { StopScreen } from "./bsod";
 import { userPic } from "./data";
 import { WALLPAPERS } from "./data";
 import { playSys, startBlueScreenStutter, stopBlueScreenStutter } from "./sound";
@@ -202,40 +203,18 @@ export function BlueScreenOfDeath() {
     return () => { clearTimeout(a); clearInterval(iv); };
   }, [writeDump]);
   if (!crash) return null;
-  const info = BUGCHECKS[crash.stop as keyof typeof BUGCHECKS];
-  const params = crash.params;
+  /* A crash may carry a stop code this build has no description for (a code
+     from the simulator, or a crash replayed from an older save): StopScreen
+     resolves it through kernel.stopInfo, which never returns undefined. */
+  const dumpMb = Math.round(mem * 0.91);
   return (
     <div className="bsod" onClick={() => reboot()} title="Click to restart">
-      <div className="bsod-inner bsod-win7">
-        <p>A problem has been detected and Windows has been shut down to prevent damage to your computer.</p>
-        <p className="bsod-title">{info?.title || "UNKNOWN_STOP_CODE"}</p>
-        <p>If this is the first time you&apos;ve seen this Stop error screen, restart your computer. If this screen appears again, follow these steps:</p>
-        <p>Check to make sure any new hardware or software is properly installed. If this is a new installation, ask your hardware or software manufacturer for any Windows updates you might need.</p>
-        <p>If problems continue, disable or remove any newly installed hardware or software. Disable BIOS memory options such as caching or shadowing. If you need to use Safe Mode to remove or disable components, restart your computer, press F8 to select Advanced Startup Options, and then select Safe Mode.</p>
-        <p>Technical information:</p>
-        <p className="bsod-tech">*** STOP: {crash.stop} ({params.join(", ")})</p>
-        {crash.driver && (() => {
-          /* Windows prints the faulting address and the module's load base
-             (the address rounded down to the driver's section alignment) plus
-             the linker timestamp of the .sys, in the same line. */
-          const addr = parseInt(params[1], 16) >>> 0;
-          const base = (addr & 0xfff00000) >>> 0;
-          const hx = (n: number) => n.toString(16).toUpperCase().padStart(8, "0");
-          return <p className="bsod-tech">*** {crash.driver} - Address FFFFF880{hx(addr)} base at FFFFF880{hx(base)}, DateStamp 4a5bc14f</p>;
-        })()}
-        {writeDump && (
-          <>
-            <p>Collecting data for crash dump ...</p>
-            <p>Initializing disk for crash dump ...</p>
-            <p>Beginning dump of physical memory.</p>
-            <p className="bsod-count">Dumping physical memory to disk: {pct}</p>
-            {pct >= 100 && (
-              <p>Physical memory dump complete.<br />Contact your system admin or technical support group for further assistance.</p>
-            )}
-          </>
+      {/* the same block the screen saver and the simulator print */}
+      <div className="bsod-inner-frame">
+        <StopScreen stop={crash.stop} driver={crash.driver} params={crash.params} pct={pct} showDump={writeDump} />
+        {showCount && (
+          <p className="bsod-count">Your machine will restart in <Countdown /> seconds. Dump size: {dumpMb} MB of {mem} MB.</p>
         )}
-        {showCount && <p className="bsod-count">Your machine will restart in <Countdown /></p>}
-        <p className="bsod-hint">Press any key to restart, or click here. Dump size: {Math.round(mem * 0.91)} MB of {mem} MB RAM.</p>
       </div>
     </div>
   );

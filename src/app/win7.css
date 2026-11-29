@@ -1009,23 +1009,44 @@ textarea.w7input { height: auto; padding: 3px; }
 /* The Windows 7 bug check: the classic full-screen blue with white Consolas. */
 /* Windows 7's stop screen is a plain, screen-filling blue (#0000AA) with
    small white text aligned to the left margin — not the Windows 8+ sad face. */
+/* ---------- the Windows 7 stop screen ----------
+   Vista and Windows 7 draw the bug check on a 640 x 480 text canvas in bitmap
+   Lucida Console (an 8 x 13 cell, so 80 columns by 30 rows), filled with the
+   one blue every build uses: #0000AA. The text is plain white, all of it the
+   same weight (there is no bold on the real screen), anchored to the top-left
+   with a two-character margin, and the block simply ends where the text ends.
+   On a larger display the canvas occupies the upper-left corner rather than
+   being stretched, which is why the real screen looks small on a 1080p panel. */
 .bsod {
   position: fixed; inset: 0; z-index: 100004; background: #0000aa; color: #fff;
-  font: 13px/1.62 Consolas, "Lucida Console", "Courier New", monospace;
-  padding: 7vh 8vw; cursor: pointer; overflow: auto;
-  text-shadow: none;
+  font: 13px/15px "Lucida Console", "Lucida Sans Typewriter", Consolas, "Courier New", monospace;
+  padding: 24px 16px 24px 20px; cursor: pointer; overflow: hidden;
+  text-shadow: none; letter-spacing: 0; -webkit-font-smoothing: none;
 }
-.bsod-win7 { max-width: 900px; margin: 0; }
-.bsod-win7 p { margin: 0 0 14px; }
-.bsod-win7 .bsod-code { background: none; padding: 0; color: #fff; }
-.bsod-win7 .bsod-tech { color: #fff; font-weight: 700; }
-.bsod-inner { max-width: 860px; margin: 0 auto; }
-.bsod p { margin: 0 0 12px; }
+/* 640 px is the width of the real canvas; the paragraphs wrap where they wrap
+   on the hardware because the column is the same 78-80 characters wide. */
+.bsod-win7 { max-width: 640px; margin: 0; }
+.bsod-inner-frame { max-width: 640px; }
+.bsod-inner-frame > .bsod-inner > p { margin: 0 0 13px; }
+/* On a real 640x480 canvas the dump counter is repainted in place, so the
+   digits never shift the text below it. tabular figures do the same here. */
+.bsod-count { font-variant-numeric: tabular-nums; }
+.bsod-inner.bsod-win7 > p { margin: 0 0 13px; }
+.bsod-win7 p { font-weight: 400; }
+.bsod-win7 .bsod-code { background: none; padding: 0; color: #fff; font-weight: 400; }
+.bsod-win7 .bsod-tech { color: #fff; font-weight: 400; }
+.bsod-inner { max-width: 640px; margin: 0; }
+.bsod p { margin: 0 0 13px; }
 .bsod-code { white-space: pre-wrap; background: none; padding: 0; }
 .bsod-tech { white-space: pre-wrap; }
-.bsod-count b { color: #ffff9e; }
-.bsod-hint { margin-top: 22px; color: #b9b9ff; }
-@media (max-width: 720px) { .bsod { padding: 6vh 5vw; font-size: 12px; } }
+.bsod-title { font-weight: 400; }
+/* The dump counter is the only part that changes; on the hardware the number is
+   printed over itself, which is why the real screen shows "…to disk: 100". The
+   restart countdown Windows itself adds sits under it. */
+.bsod-count { white-space: pre-wrap; }
+.bsod-count b { color: #ffff9e; font-weight: 400; }
+.bsod-hint { margin-top: 22px; color: #adadff; }
+@media (max-width: 720px) { .bsod { padding: 20px 12px; font-size: 12px; line-height: 14px; } }
 
 /* ===================== window chrome: accuracy pass ====================== */
 /* Aero glass depth: the frame's colour is deepest at the caption and fades
@@ -1352,10 +1373,3 @@ textarea.w7input { height: auto; padding: 3px; }
 .crpg.err ul { text-align: left; display: inline-block; color: #5f6368; }
 .crpg.err li { margin: 4px 0; }
 
-/* The Windows 7 stop screen is the same blue in every build (R 0, G 0, B AA)
-   and prints in the system's console font, flush left, with the modules
-   indented by one asterisk group. */
-.bsod-title { font-weight: 700; }
-.bsod .bsod-tech { font-weight: 700; }
-.bsod-inner.bsod-win7 > p { margin: 0 0 13px; }
-.bsod-count b { color: #ffff9e; font-weight: 700; }
