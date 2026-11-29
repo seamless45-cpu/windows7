@@ -3,7 +3,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   Win, useStore, getState, setWin, openApp, closeWin, focusWin, msgBox, printDocument, children, resolvePath, pathOf, mkdir, mkfile, deleteForever, renameNode, moveNodes, copyNodes, shutdown, restart, logoff,
-  runCommand, MenuItem, FsNode, lock, workArea, mkfile as mkf, notify, view, openCP, setState, extOf, lsGet, lsSet,
+  runCommand, MenuItem, FsNode, lock, workArea, mkfile as mkf, notify, view, openCP, setState, extOf, lsGet, lsSet, hibernate,
 } from "../store";
 import { APPS } from "../registry";
 import { Icon, appIcon } from "../icons";
@@ -170,7 +170,20 @@ export function Cmd({ win }: { win: Win }) {
     else if (cmd === "taskkill") { const m = /\/im\s+(\S+)/i.exec(arg); if (!m) say("ERROR: Invalid syntax."); else { const ws = getState().windows.filter((w) => (APPS[w.app].exe || "").toLowerCase() === m[1].toLowerCase()); if (!ws.length) say(`ERROR: The process "${m[1]}" not found.`); else { ws.forEach((w) => closeWin(w.id, true)); say(`SUCCESS: The process "${m[1]}" has been terminated.`); } } }
     else if (cmd === "systeminfo" || cmd === "sysinfo") say("", "Host Name:                 PC", "OS Name:                   Microsoft Windows 7 Ultimate", "OS Version:                6.1.7601 Service Pack 1 Build 7601", "OS Manufacturer:           Microsoft Corporation", "System Type:               x64-based PC", "Processor(s):              1 Processor(s) Installed.", `Total Physical Memory:     ${((navigator as unknown as { deviceMemory?: number }).deviceMemory || 8) * 1024} MB`, "Time Zone:                 (UTC-08:00) Pacific Time (US & Canada)");
     else if (cmd === "netstat") say("", "Active Connections", "", "  Proto  Local Address          Foreign Address        State", "  TCP    192.168.1.23:49412     93.184.216.34:80       ESTABLISHED");
-    else if (cmd === "shutdown") { if (/\/s/i.test(arg)) { say("Shutting down..."); setTimeout(shutdown, 600); } else if (/\/r/i.test(arg)) { say("Restarting..."); setTimeout(restart, 600); } else if (/\/l/i.test(arg)) setTimeout(logoff, 300); else if (/\/h|\/l/i.test(arg)) setTimeout(lock, 300); else say("Usage: shutdown [/s | /r | /l]"); }
+    else if (cmd === "shutdown" || cmd === "powercfg") {
+      /* cmd.exe: shutdown /s /r /l /h /a /t <sec>. powercfg /h on|off goes
+         through the same helper the Run dialog uses, so hiberfil.sys state is
+         one switch everywhere. */
+      const t = /\/t\s+(\d+)/i.exec(arg);
+      const delay = t ? Math.min(600, +t[1] * 1000) : 600;
+      if (/\/h(?!y)/i.test(arg) || /-(h|hibernate)\s+on/i.test(arg)) { say("Hibernating..."); setTimeout(() => hibernate(), delay); }
+      else if (/\/s/i.test(arg) && /\/h/i.test(arg) === false) { say("Shutting down..."); setTimeout(shutdown, delay); }
+      else if (/\/r/i.test(arg)) { say("Restarting..."); setTimeout(restart, delay); }
+      else if (/\/l/i.test(arg)) setTimeout(logoff, delay);
+      else if (/\/a/i.test(arg)) say("No shutdown was in progress.");
+      else if (cmd === "powercfg") runCommand("powercfg " + arg);
+      else say("Usage: shutdown [/i | /l | /s | /r | /a | /h] [/f] [/t xxx]");
+    }
     else if (cmd === "start") { if (!runCommand(arg || "cmd")) say("The system cannot find the file " + arg + "."); }
     else if (["calc", "notepad", "mspaint", "explorer", "iexplore", "taskmgr", "wordpad", "charmap", "magnify", "wmplayer", "write", "winver", "control"].includes(cmd.replace(/\.exe$/, ""))) runCommand(cmd);
     else say(`'${cmd0}' is not recognized as an internal or external command,`, "operable program or batch file.");

@@ -285,23 +285,61 @@ export function InlineEdit({ value, onDone, folder, multiline }: { value: string
 }
 
 /**
- * Windows 7 slider. The art lives in win7.css on `.w7 input[type="range"]`, so
- * every slider in the shell gets it; `vertical` is the volume flyout's trough.
- * Windows shows the current value in a tooltip while you drag, not inline.
+ * Windows 7 slider (the trackbar common control).
+ *
+ * Aero's trackbar is a 4 px trough with a 1 px #8a8f94 rim and a *narrow*
+ * 11 x 21 rounded thumb — not a square — carrying a vertical grip, a
+ * white→#d2d2d2 gradient and a bright inner bevel. Hovering the thumb turns it
+ * sky blue; dragging turns it the deeper blue "pressed" state and shows the
+ * value in a small tooltip above the thumb (Windows shows the number while you
+ * drag, never inline).
+ *
+ * Keys follow the Win32 trackbar: ←/→ … actually Windows maps arrows to a
+ * *page* on scrollbars but to a single step on trackbars, Page Up/Down to
+ * 10 % (TBM_SETPAGESIZE), Home/End to the ends (TBM_SETTICFBI).
  */
-export function Slider({ value, min = 0, max = 100, onChange, style, step, vertical, title }: { value: number; min?: number; max?: number; onChange: (v: number) => void; style?: React.CSSProperties; step?: number; vertical?: boolean; title?: string }) {
+export function Slider({ value, min = 0, max = 100, onChange, style, step, vertical, title, showValue }: { value: number; min?: number; max?: number; onChange: (v: number) => void; style?: React.CSSProperties; step?: number; vertical?: boolean; title?: string; showValue?: boolean }) {
+  const [drag, setDrag] = useState(false);
+  const clamp = (v: number) => Math.min(max, Math.max(min, v));
+  const by = step && step > 0 ? step : 1;
+  const page = Math.max(by, Math.round((max - min) / 10));
+  const onKey = (e: React.KeyboardEvent) => {
+    const up = vertical ? "ArrowUp" : "ArrowRight";
+    const down = vertical ? "ArrowDown" : "ArrowLeft";
+    let v: number | null = null;
+    if (e.key === up) v = value + by;
+    else if (e.key === down) v = value - by;
+    else if (e.key === "PageUp") v = value + page;
+    else if (e.key === "PageDown") v = value - page;
+    else if (e.key === "Home") v = min;
+    else if (e.key === "End") v = max;
+    if (v === null) return;
+    e.preventDefault();
+    onChange(clamp(v));
+  };
+  const pct = max > min ? ((value - min) / (max - min)) * 100 : 0;
   return (
-    <input
-      type="range"
-      className={"w7range" + (vertical ? " vert" : "")}
-      min={min}
-      max={max}
-      step={step}
-      value={value}
-      title={title ?? String(value)}
-      onChange={(e) => onChange(+e.target.value)}
-      style={style}
-    />
+    <span className={"w7slide" + (vertical ? " is-vert" : "") + (drag ? " dragging" : "")} style={style}>
+      <input
+        type="range"
+        className={"w7range" + (vertical ? " vert" : "")}
+        min={min}
+        max={max}
+        step={step}
+        value={value}
+        title={title ?? String(value)}
+        aria-valuetext={String(value)}
+        onChange={(e) => onChange(+e.target.value)}
+        onKeyDown={onKey}
+        onPointerDown={() => setDrag(true)}
+        onPointerUp={() => setDrag(false)}
+        onPointerCancel={() => setDrag(false)}
+        onBlur={() => setDrag(false)}
+      />
+      {(drag || showValue) && (
+        <span className="w7slide-tip" style={vertical ? { bottom: `calc(${pct}% - 8px)`, left: 26 } : { left: `calc(${pct}% - 12px)`, top: -22 }}>{value}</span>
+      )}
+    </span>
   );
 }
 

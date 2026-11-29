@@ -75,9 +75,23 @@
   box-shadow: inset 0 0 0 1px rgba(255,255,255,.5), inset 0 1px 0 rgba(255,255,255,.75), inset 0 -1px 0 rgba(0,0,0,.22);
 }
 .glass .win { box-shadow: 0 0 0 1px rgba(0,0,0,.62), inset 0 0 0 1px rgba(255,255,255,.7), inset 0 0 22px rgba(255,255,255,.10), 0 14px 36px rgba(0,0,0,.55); }
-.win.active { box-shadow: 0 0 0 1px rgba(0,0,0,.62), inset 0 0 0 1px rgba(255,255,255,.82), inset 0 0 26px rgba(255,255,255,.16), 0 16px 40px rgba(0,0,0,.6); }
-.win.inactive { background: rgba(var(--gc), calc(var(--ga) * .62)); box-shadow: 0 0 0 1px rgba(0,0,0,.4), inset 0 0 0 1px rgba(255,255,255,.4), 0 6px 18px rgba(0,0,0,.35); }
-.win.inactive::before { opacity: .55; }
+/* The active Aero frame: a 1 px black outer key line, a bright 1 px inner rim,
+   an inner glass bloom (38 px, brightest along the caption), a short coloured
+   halo tinted with the window colour, and a soft long-throw drop shadow. That
+   four-part shadow is what makes an Aero window look lit from inside. */
+.win.active {
+  box-shadow:
+    0 0 0 1px rgba(0,0,0,.66),
+    inset 0 0 0 1px rgba(255,255,255,.9),
+    inset 0 1px 0 rgba(255,255,255,1),
+    inset 0 0 38px rgba(255,255,255,.19),
+    0 0 22px rgba(var(--gc), .38),
+    0 16px 44px rgba(0,0,0,.62);
+}
+/* Inactive: Aero drops the frame's colour to about a fifth and the rim to a
+   dull grey-white; there is no glow at all. */
+.win.inactive { background: rgba(var(--gc), calc(var(--ga) * .34)); box-shadow: 0 0 0 1px rgba(0,0,0,.4), inset 0 0 0 1px rgba(255,255,255,.42), 0 6px 16px rgba(0,0,0,.32); }
+.win.inactive::before { opacity: .38; }
 .win.max { padding: 0; border-radius: 0; }
 .win.max.changing { border-radius: 6px 6px 0 0; }
 /* Minimize/restore endpoint transforms are calculated from the live taskbar
@@ -87,7 +101,23 @@
 .win.dragging { box-shadow: 0 0 0 1px rgba(0,0,0,.5), inset 0 0 0 1px rgba(255,255,255,.5), 0 18px 40px rgba(0,0,0,.45); }
 .win.fixed .w-title { height: 28px; }
 /* Aero opens over ~225 ms with a short fade/scale and eases into place. */
-@keyframes winopen { from { opacity: 0; transform: scale(.85); } to { opacity: 1; transform: none; } }
+/* Aero's open animation: the frame fades up while scaling from 85%, and the
+   caption-button row and title light up a fraction later, so the glass reads as
+   being lit rather than pasted in. DWM's curve is a fast-out, gentle-settle
+   bezier (0.2, 0.7, 0.3, 1) over 225 ms. */
+@keyframes winopen {
+  0%   { opacity: 0; transform: scale(.85); }
+  55%  { opacity: 1; }
+  100% { opacity: 1; transform: none; }
+}
+@keyframes captionin { from { opacity: 0; } to { opacity: 1; } }
+.win .w-title, .win .w-btns { animation: captionin .26s linear .04s both; }
+/* a window restored from the taskbar uses DWM's 250 ms flight instead of the
+   open scale, so the open animation must not re-run on every re-render */
+.win.restoring, .win.min { animation: none; }
+/* close: DWM fades to 0 in 155 ms and shrinks only to 92% — the window does not
+   fly away, it dissolves in place */
+.win.closing .w-title, .win.closing .w-btns { animation: none; }
 .w-title { position: relative; z-index: 1; height: 30px; flex: none; display: flex; align-items: center; gap: 5px; padding: 0 140px 0 2px; touch-action: none; cursor: default; overflow: hidden; }
 .win.fixed .w-title { padding-right: 56px; }
 .win.max .w-title { padding-left: 8px; }
@@ -107,7 +137,13 @@
 .cclose:hover { background: linear-gradient(#f8bcae 0, #ec6c50 46%, #d4351a 50%, #f59c84 100%); box-shadow: inset 0 0 0 1px rgba(255,255,255,.6), 0 0 9px rgba(255,100,70,.95); }
 .cb:active { background: linear-gradient(#9fd2ee, #5fb0dc 50%, #3f98cc 52%, #7cc4e8); box-shadow: inset 0 1px 3px rgba(0,0,0,.45); }
 .cclose:active { background: linear-gradient(#c75a44, #a32410 50%, #8c1a08 52%, #b9503b); }
-.win.inactive .cb { opacity: .78; }
+.win.inactive .cb { opacity: .7; }
+/* Aero's caption text is drawn with a soft white glow so it stays readable on
+   any wallpaper showing through the glass; inactive captions lose the glow. */
+/* caption buttons: the Aero glass "pearl" bevel is asymmetric — bright at the
+   top edge, dark at the bottom — and the group has a 1 px dark seam. */
+.cb { box-shadow: inset 0 1px 0 rgba(255,255,255,.85), inset 0 -1px 0 rgba(0,0,0,.16), inset 0 0 0 1px rgba(255,255,255,.5); }
+.w-btns { border-radius: 0 0 0 4px; }
 .w-client { position: relative; z-index: 1; flex: 1; min-height: 0; display: flex; flex-direction: column; background: #fff; border: 1px solid rgba(0,0,0,.55); box-shadow: 0 0 0 1px rgba(255,255,255,.35); overflow: hidden; }
 .w-client > * { flex: 1; min-height: 0; }
 .win.max .w-client { border-left: none; border-right: none; border-bottom: none; }
@@ -493,38 +529,95 @@ textarea.w7input { height: auto; padding: 3px; }
 .w7check { display: inline-flex; align-items: center; gap: 3px; margin-right: 10px; white-space: nowrap; }
 .w7check input[type="checkbox"], .w7check input[type="radio"] { margin: 0; }
 
-/* ---------- Windows 7 slider (Aero) ----------
-   A 4 px trough (1 px #8a8f94 rim, white->#fbfbfb fill) and a 21 x 21
-   rounded-square thumb with a vertical white->#d2d2d2 gradient, a 1 px grey
-   rim and a bright inner bevel. Hover glows Aero sky blue; dragging shows the
-   blue glass state. Vertical sliders (the volume flyout) rotate the same art,
-   which is what Windows does. */
+/* ---------- Windows 7 slider (the Aero trackbar) ----------
+   Metrics taken from the Aero trackbar part of the Vista/7 visual style:
+     trough   4 px tall, 1 px #8a8f94 rim, white->#fbfbfb vertical gradient
+     thumb    11 x 21 rounded rectangle (radius 2), NOT a square
+     states   normal: #fdfdfd->#d2d2d2 with a 1 px #7d7d7d rim and a white bevel
+              hot:    #fbfeff->#a9dcf7 with a #3c7fb1 rim and a sky-blue glow
+              pressed #e6f5fe->#6fb4da, rim #2b6f9e, shadowed bevel
+   The thumb straddles the trough; the hit area is the full 21 px height so the
+   control is still easy to grab, and the grip lines are drawn with a repeating
+   gradient rather than an image. */
 .w7 input[type="range"] {
   -webkit-appearance: none; appearance: none;
-  width: 160px; height: 21px; background: transparent; cursor: default;
+  width: 160px; height: 21px; background: transparent; cursor: default; margin: 0;
 }
-.w7 input[type="range"]::-webkit-slider-runnable-track { height: 4px; background: linear-gradient(#a9a9a9 0%, #f2f2f2 45%, #e3e3e3 55%, #fbfbfb 100%); border: 1px solid #8a8f94; border-radius: 2px; }
+.w7 input[type="range"]::-webkit-slider-runnable-track {
+  height: 4px; border-radius: 2px;
+  background: linear-gradient(#c9c9c9 0%, #f4f4f4 40%, #ededed 60%, #fbfbfb 100%);
+  border: 1px solid #8a8f94;
+  box-shadow: inset 0 1px 0 rgba(0,0,0,.06);
+}
 .w7 input[type="range"]::-webkit-slider-thumb {
   -webkit-appearance: none; appearance: none;
-  width: 21px; height: 21px; margin-top: -9px; border-radius: 3px;
-  background: linear-gradient(#fdfdfd 0%, #f2f2f2 45%, #e0e0e0 46%, #d2d2d2 100%);
+  width: 11px; height: 21px; margin-top: -9px; border-radius: 2px;
+  background:
+    repeating-linear-gradient(90deg, transparent 0 2px, rgba(0,0,0,.04) 2px 3px, transparent 3px 4px),
+    linear-gradient(#fdfdfd 0%, #f5f5f5 44%, #e4e4e4 45%, #d2d2d2 100%);
   border: 1px solid #7d7d7d;
-  box-shadow: inset 0 0 0 1px rgba(255,255,255,.95), inset 1px 1px 0 rgba(255,255,255,1), inset -1px -1px 0 rgba(0,0,0,.08), 0 1px 1px rgba(0,0,0,.12);
+  box-shadow: inset 0 0 0 1px rgba(255,255,255,.95), inset 1px 0 0 rgba(255,255,255,1),
+              inset -1px 0 0 rgba(0,0,0,.06), 0 1px 1px rgba(0,0,0,.14);
+  transition: background .12s linear, border-color .12s linear, box-shadow .12s linear;
 }
-.w7 input[type="range"]:hover::-webkit-slider-thumb { border-color: #3c7fb1; background: linear-gradient(#fbfeff 0%, #ecf8ff 45%, #cfeafa 46%, #a9dcf7 100%); box-shadow: inset 0 0 0 1px rgba(255,255,255,.95), 0 0 5px rgba(120,200,255,.9); }
-.w7 input[type="range"]:active::-webkit-slider-thumb { border-color: #2b6f9e; background: linear-gradient(#e6f5fe 0%, #c3e6f8 45%, #8ec7ea 46%, #6fb4da 100%); box-shadow: inset 0 1px 2px rgba(0,40,70,.3), 0 0 6px rgba(120,200,255,.8); }
-.w7 input[type="range"]:disabled { opacity: .55; }
+.w7 input[type="range"]:hover::-webkit-slider-thumb {
+  border-color: #3c7fb1;
+  background:
+    repeating-linear-gradient(90deg, transparent 0 2px, rgba(255,255,255,.5) 2px 3px, transparent 3px 4px),
+    linear-gradient(#fbfeff 0%, #ecf8ff 44%, #cfeafa 45%, #a9dcf7 100%);
+  box-shadow: inset 0 0 0 1px rgba(255,255,255,.95), 0 0 5px rgba(120,200,255,.95);
+}
+.w7 input[type="range"]:active::-webkit-slider-thumb {
+  border-color: #2b6f9e;
+  background:
+    repeating-linear-gradient(90deg, transparent 0 2px, rgba(255,255,255,.42) 2px 3px, transparent 3px 4px),
+    linear-gradient(#e6f5fe 0%, #c3e6f8 44%, #8ec7ea 45%, #6fb4da 100%);
+  box-shadow: inset 0 1px 2px rgba(0,40,70,.35), 0 0 6px rgba(120,200,255,.85);
+}
+.w7 input[type="range"]:disabled { opacity: .5; }
 .w7 input[type="range"]:focus-visible { outline: none; }
-.w7 input[type="range"]:focus-visible::-webkit-slider-thumb { border-color: #3c7fb1; box-shadow: 0 0 0 1px #fff, 0 0 0 2px rgba(74,143,224,.55); }
-/* Firefox: the same art through the standard pseudo-elements */
-.w7 input[type="range"]::-moz-range-track { height: 2px; background: #e3e3e3; border: 1px solid #8a8f94; border-radius: 2px; }
-.w7 input[type="range"]::-moz-range-thumb { width: 19px; height: 19px; border-radius: 3px; background: linear-gradient(#fdfdfd, #d2d2d2); border: 1px solid #7d7d7d; }
-/* the volume flyout's trough is 21 px wide, not 160: the general rule above is
-   more specific than `.w7range.vert`, so restate it here */
+.w7 input[type="range"]:focus-visible::-webkit-slider-thumb {
+  border-color: #3c7fb1;
+  box-shadow: 0 0 0 1px #fff, 0 0 0 2px rgba(74,143,224,.6), 0 0 6px rgba(120,200,255,.8);
+}
+/* Firefox mirrors the same art through the standard pseudo-elements */
+.w7 input[type="range"]::-moz-range-track {
+  height: 2px; background: linear-gradient(#c9c9c9, #f4f4f4); border: 1px solid #8a8f94; border-radius: 2px;
+}
+.w7 input[type="range"]::-moz-range-thumb {
+  width: 9px; height: 19px; border-radius: 2px;
+  background: linear-gradient(#fdfdfd, #d2d2d2); border: 1px solid #7d7d7d;
+  box-shadow: inset 0 0 0 1px rgba(255,255,255,.9);
+}
+.w7 input[type="range"]:hover::-moz-range-thumb { border-color: #3c7fb1; background: linear-gradient(#fbfeff, #a9dcf7); }
+.w7 input[type="range"]:active::-moz-range-thumb { border-color: #2b6f9e; background: linear-gradient(#e6f5fe, #6fb4da); }
+
+/* Vertical trough: the volume flyout. Windows' vertical trackbar is the same
+   control rotated, so the thumb tilts to 21 wide x 11 tall and the trough is
+   4 px across. */
 .w7 input[type="range"].vert { width: 21px; height: 100px; }
-.w7 input[type="range"].vert::-webkit-slider-runnable-track { width: 4px; height: 100%; }
-.w7 input[type="range"].vert::-webkit-slider-thumb { margin-top: 0; margin-left: -9px; }
-/* the old class name stays as an alias so app-level rules keep working */
+.w7 input[type="range"].vert::-webkit-slider-runnable-track {
+  width: 4px; height: 100%;
+  background: linear-gradient(90deg, #c9c9c9 0%, #f4f4f4 40%, #ededed 60%, #fbfbfb 100%);
+}
+.w7 input[type="range"].vert::-webkit-slider-thumb {
+  width: 21px; height: 11px; margin-top: 0; margin-left: -9px;
+  background:
+    repeating-linear-gradient(180deg, transparent 0 2px, rgba(0,0,0,.04) 2px 3px, transparent 3px 4px),
+    linear-gradient(90deg, #fdfdfd 0%, #f5f5f5 44%, #e4e4e4 45%, #d2d2d2 100%);
+}
+.w7 input[type="range"].vert:hover::-webkit-slider-thumb { background: linear-gradient(90deg, #fbfeff 0%, #ecf8ff 44%, #cfeafa 45%, #a9dcf7 100%); }
+.w7 input[type="range"].vert::-moz-range-thumb { width: 19px; height: 9px; }
+
+/* the drag tooltip: the value Windows shows above the thumb while dragging */
+.w7slide { position: relative; display: inline-flex; align-items: center; }
+.w7slide.is-vert { display: inline-block; }
+.w7slide-tip {
+  position: absolute; z-index: 40; pointer-events: none;
+  background: linear-gradient(#fffef2, #fdf3c8); border: 1px solid #a89a58; border-radius: 2px;
+  color: #3a3420; font-size: 11px; line-height: 1; padding: 3px 5px; min-width: 16px;
+  text-align: center; box-shadow: 0 1px 3px rgba(0,0,0,.25);
+}
 .w7range { cursor: default; }
 .tabs { display: flex; padding: 4px 4px 0; flex: none; background: #fff; }
 .tab { padding: 3px 12px; margin-right: -1px; border: 1px solid #898c95; border-bottom: none; border-radius: 3px 3px 0 0; background: linear-gradient(#f6f6f6, #e0e0e0); }
@@ -695,6 +788,7 @@ textarea.w7input { height: auto; padding: 3px; }
   transition-duration: .001s !important;
 }
 .nomotion .win { transition-property: opacity, visibility !important; }
+.nomotion .win .w-title, .nomotion .win .w-btns { animation-duration: .001s !important; }
 
 /* ===== "Animate controls and elements inside windows" =====
    Windows splits motion into *two* Performance Options check boxes. The one
@@ -1108,9 +1202,12 @@ textarea.w7input { height: auto; padding: 3px; }
 .blue-msg .w7-spinner { margin: 0 auto 14px; }
 
 /* ===================== Fade-through-black and theme cross-dissolve ======= */
+/* The secure-desktop dissolve. DWM fades out over ~250 ms, swaps the desktop,
+   then fades in over ~300 ms; both halves are linear, which is why the real
+   transition never appears to "lurch". */
 .fade-black { position: absolute; inset: 0; z-index: 200000; background: #000; pointer-events: none; }
-.fade-black.out { animation: fadeto .26s ease-in forwards; }
-.fade-black.in { animation: fadefrom .3s ease-out forwards; }
+.fade-black.out { animation: fadeto .26s linear forwards; }
+.fade-black.in { animation: fadefrom .3s linear forwards; }
 @keyframes fadeto { from { opacity: 0; } to { opacity: 1; } }
 @keyframes fadefrom { from { opacity: 1; } to { opacity: 0; } }
 
@@ -1150,7 +1247,7 @@ textarea.w7input { height: auto; padding: 3px; }
 .win.inactive { background-image: none; }
 /* the caption text: dark, white-glow outlined, and 1 px lower on the active
    window, exactly as DWM renders it */
-.win.active .w-title-text { color: #0d1c2c; text-shadow: 0 0 1px #fff, 0 0 3px #fff, 0 0 6px #fff, 0 0 11px rgba(255,255,255,.9), 0 1px 0 rgba(0,0,0,.15); }
+.win.active .w-title-text { color: #0d1c2c; text-shadow: 0 0 1px #fff, 0 0 3px #fff, 0 0 6px #fff, 0 0 11px rgba(255,255,255,.95), 0 0 17px rgba(255,255,255,.6), 0 1px 0 rgba(0,0,0,.15); }
 .win.inactive .w-title-text { color: #4a5561; text-shadow: 0 0 2px #fff, 0 0 5px #fff, 0 0 9px #fff; }
 /* caption buttons: 3 px inset from the rim, 19 px tall, 1 px apart */
 .w-btns { top: 1px; right: 4px; }
@@ -1254,3 +1351,11 @@ textarea.w7input { height: auto; padding: 3px; }
 .crpg.err hr { border: none; border-top: 1px solid #dadce0; margin: 12px 0; }
 .crpg.err ul { text-align: left; display: inline-block; color: #5f6368; }
 .crpg.err li { margin: 4px 0; }
+
+/* The Windows 7 stop screen is the same blue in every build (R 0, G 0, B AA)
+   and prints in the system's console font, flush left, with the modules
+   indented by one asterisk group. */
+.bsod-title { font-weight: 700; }
+.bsod .bsod-tech { font-weight: 700; }
+.bsod-inner.bsod-win7 > p { margin: 0 0 13px; }
+.bsod-count b { color: #ffff9e; font-weight: 700; }

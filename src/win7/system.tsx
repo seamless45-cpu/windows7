@@ -1,6 +1,6 @@
 "use client";
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { useStore, setState, getState, login, restart, shutdown, sleep, wake, lock, children, bugCheck, reboot, lsGet, focusWin, type Win } from "./store";
+import { useStore, setState, getState, login, restart, shutdown, sleep, wake, lock, children, bugCheck, reboot, lsGet, focusWin, resumeFromHibernate, hibernate, type Win } from "./store";
 import { Icon, appIcon } from "./icons";
 import { BootAnimation } from "./BootAnimation";
 import { COMPONENTS } from "./appmap";
@@ -8,7 +8,7 @@ import { bootKernel, BOOT_STAGES, BUGCHECKS, logEvent } from "./kernel";
 import { userPic } from "./data";
 import { WALLPAPERS } from "./data";
 import { playSys, startBlueScreenStutter, stopBlueScreenStutter } from "./sound";
-import { Mystify, Text3D } from "./Screensavers";
+import { Mystify, Text3D, Bubbles, Ribbons, Photos, BlueScreenSaver } from "./Screensavers";
 import { useAutoFocus } from "./softKeyboard";
 
 const LOGIN_BG = WALLPAPERS[0].css;
@@ -52,10 +52,15 @@ function Spinner({ size = 32, label }: { size?: number; label?: string }) {
  * driver that does not load produces a bug check instead of the logon screen.
  * "Resuming Windows" is shown when waking from hibernate.
  */
-export function BootScreen({ text = "Starting Windows", copy = "© Microsoft Corporation" }: { text?: string; copy?: string }) {
+export function BootScreen({ text, copy = "© Microsoft Corporation" }: { text?: string; copy?: string }) {
   const broken = useStore((s) => s.brokenDriver);
   const safeMode = useStore((s) => s.safeMode);
+  const resuming = useStore((s) => s.power === "resuming");
   const [stage, setStage] = useState(0);
+  /* Windows 7 shows "Resuming Windows" (with the small "Resuming Windows…"
+     line under the logo) when winresume restored hiberfil.sys, and "Starting
+     Windows" on a cold boot. */
+  const label = text ?? (resuming ? "Resuming Windows" : "Starting Windows");
 
   const result = useMemo(() => bootKernel({ safeMode, brokenDriver: broken || undefined }), [safeMode, broken]);
   const stages = BOOT_STAGES.filter((s) => s.stage !== "ready");
@@ -81,7 +86,8 @@ export function BootScreen({ text = "Starting Windows", copy = "© Microsoft Cor
   return (
     <div className="boot" onClick={() => { if (result.ok) setState({ power: "login" }); }}>
       <BootAnimation />
-      <div className="boot-text">{text}</div>
+      <div className="boot-text">{label}</div>
+      {resuming && <div className="boot-resume">Resuming from hibernation · winresume.exe restored the saved session</div>}
       {safeMode && <div className="boot-safe">Safe Mode</div>}
       {/* the real boot status: what the kernel is doing right now */}
       <div className="boot-stage">
@@ -153,6 +159,11 @@ export function LoginScreen({ locked }: { locked?: boolean }) {
           <div className="ctx login-menu">
             <div className="ctx-item" onClick={() => restart()}><span className="ctx-check" /><span className="ctx-label">Restart</span></div>
             <div className="ctx-item" onClick={() => sleep()}><span className="ctx-check" /><span className="ctx-label">Sleep</span></div>
+            {/* the logon screen's power menu lists Hibernate only while the
+                hiberfile exists, exactly like the Start menu's */}
+            {settings.power.hibernate && (
+              <div className="ctx-item" onClick={() => hibernate()}><span className="ctx-check" /><span className="ctx-label">Hibernate</span></div>
+            )}
           </div>
         )}
       </div>
@@ -167,35 +178,64 @@ export function LoginScreen({ locked }: { locked?: boolean }) {
  */
 export function BlueScreenOfDeath() {
   const crash = useStore((s) => s.crash);
-  // these two options live in Control Panel → Fun experimental features
+  // these two options live in Control Panel and in the BSOD simulator
   const showCount = typeof window === "undefined" ? true : lsGet("win7.bsod.countdown", true);
   const writeDump = typeof window === "undefined" ? true : lsGet("win7.bsod.dump", true);
+  const mem = typeof navigator === "undefined" ? 8192 : ((navigator as unknown as { deviceMemory?: number }).deviceMemory || 8) * 1024;
+  /* The real Windows 7 bug check prints the paragraph block, a blank line, the
+     stop-code title, more paragraphs, "Technical information:", the STOP line
+     with four parameters, the failing module with its base address and date
+     stamp, and then the dump progress. Nothing is truncated — the screen is
+     exactly as tall as the text it prints. */
+  const [, setPhase] = useState<"collect" | "dump">("collect");
+  const [pct, setPct] = useState(0);
   useEffect(() => {
     // The stop screen keeps whatever the machine was playing looping as a
     // frozen fragment — the "glitchy steady sound" a real bug check makes.
     startBlueScreenStutter();
     return () => stopBlueScreenStutter();
   }, []);
+  useEffect(() => {
+    if (!writeDump) return;
+    const a = setTimeout(() => setPhase("dump"), 900);
+    const iv = setInterval(() => setPct((n) => (n >= 100 ? 100 : n + 4)), 55);
+    return () => { clearTimeout(a); clearInterval(iv); };
+  }, [writeDump]);
   if (!crash) return null;
+  const info = BUGCHECKS[crash.stop as keyof typeof BUGCHECKS];
+  const params = crash.params;
   return (
-    <div
-      className="bsod"
-      onClick={() => reboot()}
-      title="Click to restart"
-    >
+    <div className="bsod" onClick={() => reboot()} title="Click to restart">
       <div className="bsod-inner bsod-win7">
         <p>A problem has been detected and Windows has been shut down to prevent damage to your computer.</p>
-        <p className="bsod-code">{crash.text.split("\r\n").slice(0, 4).join("\n")}</p>
+        <p className="bsod-title">{info?.title || "UNKNOWN_STOP_CODE"}</p>
         <p>If this is the first time you&apos;ve seen this Stop error screen, restart your computer. If this screen appears again, follow these steps:</p>
         <p>Check to make sure any new hardware or software is properly installed. If this is a new installation, ask your hardware or software manufacturer for any Windows updates you might need.</p>
-        {crash.driver && <p>Failing driver: <b>{crash.driver}</b></p>}
+        <p>If problems continue, disable or remove any newly installed hardware or software. Disable BIOS memory options such as caching or shadowing. If you need to use Safe Mode to remove or disable components, restart your computer, press F8 to select Advanced Startup Options, and then select Safe Mode.</p>
         <p>Technical information:</p>
-        <p className="bsod-tech">
-          *** STOP: {crash.stop} ({BUGCHECKS[crash.stop as keyof typeof BUGCHECKS]?.title})
-        </p>
-        {showCount && <p className="bsod-count">Collecting data for crash dump ... <Countdown /></p>}
-        {writeDump && <p className="bsod-count">Dumping physical memory to disk: 100</p>}
-        <p className="bsod-hint">Press any key to restart, or click here.</p>
+        <p className="bsod-tech">*** STOP: {crash.stop} ({params.join(", ")})</p>
+        {crash.driver && (() => {
+          /* Windows prints the faulting address and the module's load base
+             (the address rounded down to the driver's section alignment) plus
+             the linker timestamp of the .sys, in the same line. */
+          const addr = parseInt(params[1], 16) >>> 0;
+          const base = (addr & 0xfff00000) >>> 0;
+          const hx = (n: number) => n.toString(16).toUpperCase().padStart(8, "0");
+          return <p className="bsod-tech">*** {crash.driver} - Address FFFFF880{hx(addr)} base at FFFFF880{hx(base)}, DateStamp 4a5bc14f</p>;
+        })()}
+        {writeDump && (
+          <>
+            <p>Collecting data for crash dump ...</p>
+            <p>Initializing disk for crash dump ...</p>
+            <p>Beginning dump of physical memory.</p>
+            <p className="bsod-count">Dumping physical memory to disk: {pct}</p>
+            {pct >= 100 && (
+              <p>Physical memory dump complete.<br />Contact your system admin or technical support group for further assistance.</p>
+            )}
+          </>
+        )}
+        {showCount && <p className="bsod-count">Your machine will restart in <Countdown /></p>}
+        <p className="bsod-hint">Press any key to restart, or click here. Dump size: {Math.round(mem * 0.91)} MB of {mem} MB RAM.</p>
       </div>
     </div>
   );
@@ -211,7 +251,7 @@ function Countdown() {
     const t = setTimeout(() => setN((v) => v - 1), 1000);
     return () => clearTimeout(t);
   }, [n]);
-  return <b>{n}0%</b>;
+  return <b>{n}</b>;
 }
 export function BlueScreen({ text }: { text: string }) {
   return (
@@ -229,18 +269,22 @@ export function PowerScreens() {
   const power = useStore((s) => s.power);
   const user = useStore((s) => s.settings.currentUser);
   useEffect(() => {
-    if (power !== "boot") return;
+    if (power !== "boot" && power !== "resuming") return;
     // The boot screen runs the real kernel log; the secure logon appears when
     // the kernel and the session manager have finished, ~5 s in. A driver
     // failure shows a bug check instead and never reaches this timer.
     const { brokenDriver, safeMode } = getState();
     const res = bootKernel({ safeMode, brokenDriver: brokenDriver || undefined });
     if (!res.ok) return;
+    // A resume replays winresume and the driver image from hiberfil.sys, so it
+    // is quicker than a cold boot and drops straight to the logon screen.
+    const resume = power === "resuming";
     const t = setTimeout(() => {
       logEvent("Information", "Microsoft-Windows-Kernel-General", 12, "The operating system started at system time " + new Date().toLocaleString() + ".", "System");
+      if (resume) logEvent("Information", "Microsoft-Windows-Kernel-Power", 107, "The system has resumed from hibernation.", "System");
       if (res.failed) logEvent("Error", "Service Control Manager", 7000, `The ${res.failed.display} service failed to start due to the following error: The system cannot find the file specified.`, "System");
-      setState({ power: "login" });
-    }, 5200);
+      setState({ power: "login", hibernated: false });
+    }, resume ? 3000 : 5200);
     return () => clearTimeout(t);
   }, [power]);
   useEffect(() => {
@@ -258,6 +302,7 @@ export function PowerScreens() {
   }, [power]);
   switch (power) {
     case "boot": return <BootScreen />;
+    case "resuming": return <BootScreen />;
     case "bsod": return <BlueScreenOfDeath />;
     case "login": return <LoginScreen />;
     case "locked": return <LoginScreen locked />;
@@ -267,11 +312,19 @@ export function PowerScreens() {
     case "logoff": return <BlueScreen text="Logging off" />;
     case "sleep":
       return <div className="blackout sleep"><span>Sleeping… move the mouse or press a key to wake the computer.</span></div>;
+    case "hibernating":
+      return (
+        <div className="blackout hibernate" onClick={() => resumeFromHibernate()} title="Press the power button to resume">
+          <div className="hib-moon" aria-hidden="true" />
+          <span>Hibernating… the session is being saved to hiberfil.sys and the computer is powering off.</span>
+          <button className="power-btn" title="Power on and resume"><svg width="40" height="40" viewBox="0 0 48 48"><path d="M24 8v16M14 14a15 15 0 1 0 20 0" stroke="#5a6" strokeWidth="4" fill="none" strokeLinecap="round" /></svg></button>
+        </div>
+      );
     case "off":
       return (
-        <div className="blackout off" onClick={() => setState({ power: "boot" })}>
+        <div className="blackout off" onClick={() => (getState().hibernated ? resumeFromHibernate() : setState({ power: "boot" }))}>
           <button className="power-btn" title="Power on"><svg width="40" height="40" viewBox="0 0 48 48"><path d="M24 8v16M14 14a15 15 0 1 0 20 0" stroke="#5a6" strokeWidth="4" fill="none" strokeLinecap="round" /></svg></button>
-          <span>It is now safe to turn off your computer. Click the power button to start again.</span>
+          <span>The computer is off. Click the power button to start again{getState().hibernated ? " and resume the saved session" : ""}.</span>
         </div>
       );
     default:
@@ -376,89 +429,50 @@ export function AltTab() {
 export function Screensaver() {
   const on = useStore((s) => s.screensaverOn);
   const kind = useStore((s) => s.settings.screensaver);
-  const fs = useStore((s) => s.fs);
-  const ref = useRef<HTMLCanvasElement>(null);
-  const [pi, setPi] = useState(0);
+  const settings = useStore((s) => s.settings);
+  /* Windows' .scr contract: the saver runs full-screen, any mouse move, click,
+     key or wheel dismisses it, and with "On resume, display logon screen" the
+     session goes to the logon screen rather than straight back to the desktop. */
   useEffect(() => {
     if (!on) return;
-    const off = () => setState({ screensaverOn: false });
+    const off = () => {
+      setState({ screensaverOn: false });
+      const st = getState();
+      if (st.settings.ssPassword && st.power === "desktop") lock();
+    };
     const t = setTimeout(() => {
       window.addEventListener("pointerdown", off, { once: true });
       window.addEventListener("keydown", off, { once: true });
       window.addEventListener("pointermove", off, { once: true });
+      window.addEventListener("wheel", off, { once: true });
     }, 500);
     return () => {
       clearTimeout(t);
       window.removeEventListener("pointerdown", off);
       window.removeEventListener("keydown", off);
       window.removeEventListener("pointermove", off);
+      window.removeEventListener("wheel", off);
     };
   }, [on]);
-  useEffect(() => {
-    if (!on || kind === "photos") return;
-    const cv = ref.current;
-    if (!cv) return;
-    cv.width = window.innerWidth;
-    cv.height = window.innerHeight;
-    const g = cv.getContext("2d")!;
-    let raf = 0;
-    const bubbles = Array.from({ length: 28 }, () => ({ x: Math.random() * cv.width, y: Math.random() * cv.height, r: 20 + Math.random() * 60, v: 0.4 + Math.random() * 1.2, h: Math.random() * 360 }));
-    let t = 0;
-    g.fillStyle = "#000";
-    g.fillRect(0, 0, cv.width, cv.height);
-    const draw = () => {
-      t += 0.01;
-      if (kind === "bubbles") {
-        g.fillStyle = "#06101f";
-        g.fillRect(0, 0, cv.width, cv.height);
-        bubbles.forEach((b) => {
-          b.y -= b.v;
-          if (b.y < -b.r) { b.y = cv.height + b.r; b.x = Math.random() * cv.width; }
-          const gr = g.createRadialGradient(b.x - b.r / 3, b.y - b.r / 3, b.r / 8, b.x, b.y, b.r);
-          gr.addColorStop(0, `hsla(${b.h},90%,85%,.9)`);
-          gr.addColorStop(0.7, `hsla(${b.h},80%,55%,.35)`);
-          gr.addColorStop(1, `hsla(${b.h},80%,45%,.1)`);
-          g.fillStyle = gr;
-          g.beginPath();
-          g.arc(b.x, b.y, b.r, 0, 7);
-          g.fill();
-        });
-      } else if (kind === "ribbons") {
-        g.fillStyle = "rgba(0,0,0,.06)";
-        g.fillRect(0, 0, cv.width, cv.height);
-        for (let k = 0; k < 4; k++) {
-          g.strokeStyle = `hsla(${(t * 40 + k * 70) % 360},90%,60%,.7)`;
-          g.lineWidth = 6;
-          g.beginPath();
-          for (let x = 0; x <= cv.width; x += 20) {
-            const y = cv.height / 2 + Math.sin(x / 140 + t * 2 + k) * 160 * Math.sin(t + k) + Math.cos(x / 80 - t * 3) * 40;
-            if (x === 0) g.moveTo(x, y);
-            else g.lineTo(x, y);
-          }
-          g.stroke();
-        }
-      } else {
-        g.fillStyle = "#000";
-        g.fillRect(0, 0, cv.width, cv.height);
-      }
-      raf = requestAnimationFrame(draw);
-    };
-    draw();
-    return () => cancelAnimationFrame(raf);
-  }, [on, kind]);
-  useEffect(() => {
-    if (!on || kind !== "photos") return;
-    const i = setInterval(() => setPi((x) => x + 1), 3000);
-    return () => clearInterval(i);
-  }, [on, kind]);
-  if (!on) return null;
-  if (kind === "mystify") return <Mystify />;
-  if (kind === "text3d") return <Text3D />;
-  if (kind === "photos") {
-    const pics = children("pics", fs).filter((n) => n.content?.startsWith("data:"));
-    const p = pics[pi % Math.max(1, pics.length)];
-    return <div className="screensaver" style={{ background: p ? `#000 url("${p.content}") center/contain no-repeat` : "#000" }} />;
+  if (!on || kind === "none") return null;
+  const frame = (child: React.ReactNode) => <div className="screensaver-frame">{child}</div>;
+  switch (kind) {
+    case "mystify":
+    case "mystify2":
+      return frame(<Mystify />);
+    case "text3d":
+      return frame(<Text3D />);
+    case "bubbles":
+      return frame(<Bubbles />);
+    case "ribbons":
+      return frame(<Ribbons />);
+    case "photos":
+      return frame(<Photos />);
+    case "bluescreen":
+      return frame(<BlueScreenSaver />);
+    case "blank":
+    default:
+      return frame(<div className="ss-blank" />);
   }
-  void getState;
-  return <div className="screensaver"><canvas ref={ref} /></div>;
+  void settings;
 }

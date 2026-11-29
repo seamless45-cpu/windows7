@@ -1,7 +1,7 @@
 "use client";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
-  useStore, getState, setState, openApp, openCP, openPath, openNode, searchFs, isIndexed, tbThick, shutdown, restart, sleep, lock, logoff, showMenu, view, setSettings, MenuItem,
+  useStore, getState, setState, openApp, openCP, openPath, openNode, searchFs, isIndexed, tbThick, shutdown, restart, sleep, lock, logoff, hibernate, showMenu, view, setSettings, MenuItem,
   jumpRecent, openJumpList,
 } from "./store";
 import { APPS } from "./registry";
@@ -159,6 +159,7 @@ const PROGRAMS: PItem[] = [
     app("recdisc", "Create a System Repair Disc"),
     { label: "iSCSI Initiator", icon: "drive", run: () => openApp("iscsi") },
     app("azman", "Authorization Manager"),
+    app("bsod", "Blue Screen of Death Simulator"),
   ] },
   { label: "Maintenance", icon: "folder", kids: [
     app("backup", "Backup and Restore"),
@@ -504,15 +505,19 @@ export function StartMenu() {
           <button className={"sm-arrow" + (pwr ? " on" : "")} onClick={() => setPwr(!pwr)}>▶</button>
           {pwr && (
             <div className="ctx sm-pmenu" onPointerDown={(e) => e.stopPropagation()}>
-              {/* Windows 7 order: Switch user, Log off, Lock, Restart, Sleep.
-                  Hibernate is not a separate item — it replaces Sleep in the
-                  same slot when hibernation is enabled. */}
+              {/* Windows 7 order: Switch user, Log off, Lock, Restart, Sleep,
+                  Hibernate, Shut down. The arrow menu always lists Hibernate as
+                  its own entry when hiberfil.sys exists (it is the "Shut down"
+                  button's slot that Sleep/Hibernate share, not the menu); when
+                  hibernation is off it is hidden, exactly like Windows. */}
               {([
                 ["Switch user", () => lock()],
                 ["Log off", () => logoff()],
                 ["Lock", () => lock()],
                 ["Restart", () => restart()],
                 ["Sleep", () => sleep()],
+                ...(settings.power.hibernate ? [["Hibernate", () => hibernate()]] : []),
+                ["Shut down", () => shutdown()],
               ] as [string, () => void][]).map(([l, f]) => (
                 <div key={l as string} className="ctx-item" onClick={() => run(f as () => void)}><span className="ctx-check" /><span className="ctx-label">{l as string}</span></div>
               ))}

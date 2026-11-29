@@ -2,10 +2,11 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   Win, useStore, getState, setState, setSettings, openApp, openCP, msgBox, uac, notify, restart, lsGet, lsSet, children, setWin, promptBox, progressDialog, fmtBig, Settings, resetAll,
-  runCommand, view, TaskbarBar, checkBattery,
+  runCommand, view, TaskbarBar, checkBattery, hibernate,
 } from "../store";
 import { Icon, nodeIcon } from "../icons";
 import { FunFeatures } from "./FunFeatures";
+import { BSODSimulator } from "./BSODSim";
 import { IndexingOptions, ClearTypeTuner } from "./IndexingAndClearType";
 import { GadgetGallery } from "../gadgets";
 import { BackupRestore, BitLocker, HomeGroup, CredentialManager, ExperienceIndex, RemoteAssistance } from "./PanelTools";
@@ -19,7 +20,7 @@ import { DeviceManager } from "./ComputerManagement";
 
 interface PageDef { title: string; icon: string; cat: string }
 const CATS: { id: string; title: string; icon: string; items: string[]; links: [string, string][] }[] = [
-  { id: "cat-system", title: "System and Security", icon: "security", items: ["actioncenter", "firewall", "system", "wupdate", "power", "devmgr", "reliability", "anytime", "eventvwr", "cleanmgr", "sysdiag", "services", "azman", "iscsi", "msconfig", "compmgmt", "tasksched", "resmon", "diskmgmt", "sysrestore", "defender", "powershell", "secpol", "perfmon", "mdsched", "support", "backup", "bitlocker", "wei", "ra"], links: [["Review your computer's status", "actioncenter"], ["Back up your computer", "backup"], ["Find and fix problems", "support"], ["View event logs", "eventvwr"], ["Free up disk space", "cleanmgr"]] },
+  { id: "cat-system", title: "System and Security", icon: "security", items: ["actioncenter", "firewall", "system", "wupdate", "power", "devmgr", "reliability", "anytime", "eventvwr", "cleanmgr", "sysdiag", "services", "azman", "iscsi", "bsod", "msconfig", "compmgmt", "tasksched", "resmon", "diskmgmt", "sysrestore", "defender", "powershell", "secpol", "perfmon", "mdsched", "support", "backup", "bitlocker", "wei", "ra"], links: [["Review your computer's status", "actioncenter"], ["Back up your computer", "backup"], ["Find and fix problems", "support"], ["View event logs", "eventvwr"], ["Free up disk space", "cleanmgr"]] },
   { id: "cat-network", title: "Network and Internet", icon: "netcat", items: ["network", "inetopts", "rdp", "sync", "homegroup"], links: [["View network status and tasks", "network"], ["Choose homegroup and sharing options", "homegroup"]] },
   { id: "cat-hardware", title: "Hardware and Sound", icon: "hardware", items: ["devices", "sound", "power", "mouse", "keyboard", "mobility", "wfs"], links: [["View devices and printers", "devices"], ["Add a device", "devices"], ["Adjust commonly used mobility settings", "power"]] },
   { id: "cat-programs", title: "Programs", icon: "programs", items: ["programs", "defaultprogs", "features", "gadgets", "games", "migwiz", "mce", "stkmgr"], links: [["Uninstall a program", "programs"], ["Default Programs", "defaultprogs"]] },
@@ -70,6 +71,7 @@ const PAGES: Record<string, PageDef> = {
   anytime: { title: "Windows Anytime Upgrade", icon: "trust", cat: "cat-system" },
   services: { title: "Administrative Tools", icon: "services", cat: "cat-system" },
   azman: { title: "Authorization Manager", icon: "shield", cat: "cat-system" },
+  bsod: { title: "Blue Screen of Death Simulator", icon: "bsod", cat: "cat-system" },
   iscsi: { title: "iSCSI Initiator", icon: "drive", cat: "cat-system" },
   msconfig: { title: "System Configuration", icon: "msconfig", cat: "cat-system" },
   compmgmt: { title: "Computer Management", icon: "cmg", cat: "cat-system" },
@@ -107,7 +109,7 @@ const PAGES: Record<string, PageDef> = {
   odbcad: { title: "ODBC Data Source Administrator", icon: "drive", cat: "cat-system" },
   sigverif: { title: "File Signature Verification", icon: "shield", cat: "cat-system" },
 };
-const ALL_ITEMS = ["admintools", "printmgmt", "colorcpl", "recdisc", "compsvc", "odbcad", "sigverif", "actioncenter", "eventvwr", "cleanmgr", "sysdiag", "features", "anytime", "datetime", "defaultprogs", "devmgr", "devices", "display", "ease", "folderopts", "fonts", "gadgets", "games", "inetopts", "keyboard", "mobility", "mouse", "network", "personalization", "power", "programs", "region", "reliability", "sound", "system", "taskbar", "wupdate", "users", "firewall", "aero", "services", "msconfig", "compmgmt", "tasksched", "resmon", "diskmgmt", "sysrestore", "defender", "powershell", "fw", "secpol", "perfmon", "indexing", "cleartype", "mdsched", "rdp", "sync", "migwiz", "mce", "eudc", "wfs", "support", "tabtip", "stkmgr", "backup", "bitlocker", "homegroup", "credmgr", "wei", "ra"];
+const ALL_ITEMS = ["admintools", "bsod", "printmgmt", "colorcpl", "recdisc", "compsvc", "odbcad", "sigverif", "actioncenter", "eventvwr", "cleanmgr", "sysdiag", "features", "anytime", "datetime", "defaultprogs", "devmgr", "devices", "display", "ease", "folderopts", "fonts", "gadgets", "games", "inetopts", "keyboard", "mobility", "mouse", "network", "personalization", "power", "programs", "region", "reliability", "sound", "system", "taskbar", "wupdate", "users", "firewall", "aero", "services", "msconfig", "compmgmt", "tasksched", "resmon", "diskmgmt", "sysrestore", "defender", "powershell", "fw", "secpol", "perfmon", "indexing", "cleartype", "mdsched", "rdp", "sync", "migwiz", "mce", "eudc", "wfs", "support", "tabtip", "stkmgr", "backup", "bitlocker", "homegroup", "credmgr", "wei", "ra"];
 
 const elevate = (name: string, fn: () => void) => uac({ name, publisher: "Microsoft Windows", onAllow: fn });
 
@@ -242,6 +244,20 @@ function Power() {
           <tr><td>Put the computer to sleep:</td><td><Sel value={p.sleep} onChange={(v) => setSettings({ power: { ...p, sleep: v } })} opts={times} /></td></tr>
         </tbody></table>
         <p className="cp-desc">The computer goes to sleep after the selected idle time. Click or press a key to wake it.</p>
+      </GroupBox>
+      {/* Windows 7 → Power Options → Change plan settings → Change advanced
+          power settings → Sleep. Hibernation is a hiberfil.sys you either have
+          or do not: the "Hibernate" entry on the power button menu appears only
+          while this is on, and hybrid sleep writes the hiberfile before sleeping. */}
+      <GroupBox title="Sleep and hibernation">
+        <p><Check checked={p.hibernate} onChange={(v) => { setSettings({ power: { ...p, hibernate: v } }); lsSet("win7.hiberfil", v); notify({ title: "Power Options", text: v ? "Hibernation was turned on: hiberfil.sys now exists and Hibernate appears on the Start menu power menu." : "Hibernation was turned off and hiberfil.sys was deleted.", icon: "info" }); }} label="Enable hibernation (creates hiberfil.sys)" /></p>
+        <p><Check checked={p.hybridSleep} disabled={!p.hibernate} onChange={(v) => setSettings({ power: { ...p, hybridSleep: v } })} label="Allow hybrid sleep (save the session to disk before sleeping)" /></p>
+        <table className="cp-t"><tbody>
+          <tr><td>Hibernate after:</td><td><Sel value={p.hibernateAfter} onChange={(v) => setSettings({ power: { ...p, hibernateAfter: v } })} opts={[[30, "30 minutes"], [60, "1 hour"], [120, "2 hours"], [180, "3 hours"], [360, "6 hours"], [0, "Never"]]} /></td></tr>
+          <tr><td>hiberfil.sys size:</td><td>{p.hibernate ? Math.round(((navigator as unknown as { deviceMemory?: number }).deviceMemory || 8) * 1024 * 0.75) + " MB (75% of RAM)" : "Not present"}</td></tr>
+        </tbody></table>
+        <p><Btn onClick={() => hibernate()}>Hibernate now</Btn> <Btn onClick={() => { setSettings({ power: { ...p, hibernate: !p.hibernate } }); }}>{p.hibernate ? "Run powercfg /hibernate off" : "Run powercfg /hibernate on"}</Btn></p>
+        <p className="cp-desc">The command prompt equivalent is <code>powercfg /hibernate on</code> or <code>off</code>; <code>powercfg /a</code> lists the sleep states this PC reports.</p>
       </GroupBox>
       {/* Windows 7 → Power Options → Change plan settings → Change advanced
           power settings → Battery. The alarm levels are real settings, and
@@ -612,13 +628,64 @@ function WinColor() {
 
 function ScreenSaver() {
   const s = useStore((st) => st.settings);
+  const [preview, setPreview] = useState(false);
+  const SS: [Settings["screensaver"], string][] = [
+    ["none", "(None)"],
+    ["blank", "Blank"],
+    ["bubbles", "Bubbles"],
+    ["mystify", "Mystify"],
+    ["ribbons", "Ribbons"],
+    ["photos", "Photos"],
+    ["text3d", "3D Text"],
+    ["bluescreen", "BlueScreen"],
+  ];
   return (
     <div className="cp-dialog">
       <div className="cp-tabbody">
-        <p>Screen saver: <Sel value={s.screensaver} onChange={(v) => setSettings({ screensaver: v })} opts={[["none", "(None)"], ["bubbles", "Bubbles"], ["mystify", "Mystify"], ["ribbons", "Ribbons"], ["text3d", "3D Text"], ["photos", "Photos"], ["blank", "Blank"]]} /> <Btn disabled={s.screensaver === "none"} onClick={() => setState({ screensaverOn: true })}>Preview</Btn></p>
-        <p>Wait: <input className="w7input" type="number" min={1} max={60} value={s.ssWait} onChange={(e) => setSettings({ ssWait: Math.max(1, +e.target.value || 1) })} style={{ width: 60 }} /> minutes</p>
+        <div className="sssel-row">
+          {/* the little monitor in the Windows 7 dialog shows the chosen saver */}
+          <span className={"sssel-mini ss-" + s.screensaver} aria-hidden="true" />
+          <table className="cp-t"><tbody>
+            <tr><td>Screen saver:</td><td>
+              <Sel value={s.screensaver} onChange={(v) => setSettings({ screensaver: v })} opts={SS} />
+              <Btn disabled={s.screensaver === "none"} onClick={() => { setPreview(true); setState({ screensaverOn: true }); }}>Preview</Btn>
+            </td></tr>
+            <tr><td>Wait:</td><td>
+              <input className="w7input" type="number" min={1} max={9999} value={s.ssWait} onChange={(e) => setSettings({ ssWait: Math.max(1, +e.target.value || 1) })} style={{ width: 64 }} /> minutes
+              <span className="ss-resume"><Check checked={s.ssPassword} onChange={(v) => setSettings({ ssPassword: v })} label="On resume, display logon screen" /></span>
+            </td></tr>
+          </tbody></table>
+        </div>
+        {/* The per-saver settings dialog Windows 7 shows behind "Settings…" */}
+        {s.screensaver === "bubbles" && (
+          <GroupBox title="Bubbles Settings">
+            <p>Bubbles: <Slider value={s.ssBubbles.count} min={3} max={80} onChange={(v) => setSettings({ ssBubbles: { ...s.ssBubbles, count: v } })} /> {s.ssBubbles.count}</p>
+            <p>Size: <Slider value={s.ssBubbles.size} min={12} max={160} onChange={(v) => setSettings({ ssBubbles: { ...s.ssBubbles, size: v } })} /> {s.ssBubbles.size}</p>
+            <p><Check checked={s.ssBubbles.shadow} onChange={(v) => setSettings({ ssBubbles: { ...s.ssBubbles, shadow: v } })} label="Show bubbles with shadows" /></p>
+            <p>Colours:
+              {["#8fd0ff", "#ffffff", "#ffd28f", "#b6ffb0", "#ffb0e9", "#ffe98a"].map((c) => (
+                <button key={c} className={"ss-swatch" + (s.ssBubbles.colors.includes(c) ? " on" : "")} style={{ background: c }} title={c}
+                  onClick={() => setSettings({ ssBubbles: { ...s.ssBubbles, colors: s.ssBubbles.colors.includes(c) ? s.ssBubbles.colors.filter((x) => x !== c) : [...s.ssBubbles.colors, c].slice(-3) } })} />
+              ))}
+            </p>
+            <p className="cp-desc">The screen saver cycles through the ticked colours. It needs at least one.</p>
+          </GroupBox>
+        )}
+        {s.screensaver === "ribbons" && (
+          <GroupBox title="Ribbons Settings">
+            <p>Number of ribbons: <Slider value={s.ssRibbons.count} min={1} max={10} onChange={(v) => setSettings({ ssRibbons: { ...s.ssRibbons, count: v } })} /> {s.ssRibbons.count}</p>
+            <p>Trail length: <Slider value={Math.round(s.ssRibbons.trail * 100)} min={1} max={40} onChange={(v) => setSettings({ ssRibbons: { ...s.ssRibbons, trail: v / 100 } })} /> {Math.round(s.ssRibbons.trail * 100)}</p>
+          </GroupBox>
+        )}
+        {s.screensaver === "photos" && (
+          <GroupBox title="Photos Settings">
+            <p>Slide show speed: <Sel value={s.ssPhotos.every} onChange={(v) => setSettings({ ssPhotos: { ...s.ssPhotos, every: v } })} opts={[[3, "Fast"], [6, "Medium"], [12, "Slow"], [30, "Very slow"]]} /></p>
+            <p><Check checked={s.ssPhotos.shuffle} onChange={(v) => setSettings({ ssPhotos: { ...s.ssPhotos, shuffle: v } })} label="Shuffle the pictures" /></p>
+            <p className="cp-desc">Photos come from the Pictures library. Add a picture there and it joins the slide show.</p>
+          </GroupBox>
+        )}
         {s.screensaver === "text3d" && (
-          <GroupBox title="3D Text settings">
+          <GroupBox title="3D Text Settings">
             <div className="cp-flex" style={{ gap: 8, alignItems: "center" }}><span>Text:</span>
               <input className="w7input" style={{ width: 200 }} value={s.ssText3D.text} onChange={(e) => setSettings({ ssText3D: { ...s.ssText3D, text: e.target.value } })} /></div>
             <p>Font: <Sel value={s.ssText3D.font} onChange={(v) => setSettings({ ssText3D: { ...s.ssText3D, font: v } })} opts={[["Segoe UI Light", "Segoe UI Light"], ["Segoe UI", "Segoe UI"], ["Tahoma", "Tahoma"], ["Times New Roman", "Times New Roman"], ["Arial Black", "Arial Black"], ["Consolas", "Consolas"]]} /></p>
@@ -627,14 +694,29 @@ function ScreenSaver() {
             <p>Surface: <Sel value={s.ssText3D.surface} onChange={(v) => setSettings({ ssText3D: { ...s.ssText3D, surface: v } })} opts={[["solid", "Solid colour"], ["texture", "Texture"], ["reflective", "Reflective"]]} /></p>
           </GroupBox>
         )}
-        {s.screensaver === "mystify" && <p className="cp-desc">Mystify draws a pair of ribbons that fold over themselves, leaving arcs of coloured light behind them.</p>}
-        {s.screensaver === "ribbons" && <p className="cp-desc">Ribbons draws colourful, curling streamers across the screen.</p>}
-        {s.screensaver === "bubbles" && <p className="cp-desc">Bubbles floats translucent bubbles over your desktop.</p>}
-        {s.screensaver === "blank" && <p className="cp-desc">Blank shows a black screen when the computer is idle.</p>}
-        {s.screensaver === "photos" && <p className="cp-desc">Photos shows a slide show of the pictures in your Pictures library, one every few seconds, on a black background.</p>}
-        <p><Check checked={s.ssPassword} onChange={(v) => setSettings({ ssPassword: v })} label="On resume, display logon screen" /></p>
-        <p className="cp-desc">The screen saver starts after the computer has been idle for the selected time.</p>
+        {/* The Sysinternals BlueScreen saver — Microsoft's own 1996-vintage
+            prank tool, still published on sysinternals.com. It deliberately
+            mimics a bug check, and then a cold boot with CHKDSK. */}
+        {s.screensaver === "bluescreen" && (
+          <GroupBox title="BlueScreen Settings">
+            <p>Stop code: <Sel value={s.ssBsod.stop} onChange={(v) => setSettings({ ssBsod: { ...s.ssBsod, stop: v } })} opts={[["random", "Random (cycles through the stop codes)"], ["0x0000007B", "0x0000007B INACCESSIBLE_BOOT_DEVICE"], ["0x0000000A", "0x0000000A IRQL_NOT_LESS_OR_EQUAL"], ["0x00000050", "0x00000050 PAGE_FAULT_IN_NONPAGED_AREA"], ["0x000000C2", "0x000000C2 BAD_POOL_CALLER"], ["0x0000003B", "0x0000003B SYSTEM_SERVICE_EXCEPTION"], ["0x000000ED", "0x000000ED UNMOUNTABLE_BOOT_VOLUME"]]} /></p>
+            <p><Check checked={s.ssBsod.simulateBoot} onChange={(v) => setSettings({ ssBsod: { ...s.ssBsod, simulateBoot: v } })} label="Simulate the startup screen and a CHKDSK pass after the blue screen" /></p>
+            <p><Check checked={s.ssBsod.restart} onChange={(v) => setSettings({ ssBsod: { ...s.ssBsod, restart: v } })} label="Show the simulated restart counter" /></p>
+            <p>Switch screen every: <Slider value={s.ssBsod.cycle} min={5} max={120} onChange={(v) => setSettings({ ssBsod: { ...s.ssBsod, cycle: v } })} /> {s.ssBsod.cycle} s</p>
+            <p className="cp-desc">This is the Windows Sysinternals BlueScreen screen saver (BLUESCRN.SCR): it mimics a stop screen and the boot that follows it, cycling every 15 seconds by default. It never touches your files.</p>
+          </GroupBox>
+        )}
+        {(s.screensaver === "mystify" || s.screensaver === "blank") && (
+          <GroupBox title={(s.screensaver === "mystify" ? "Mystify" : "Blank") + " Settings"}>
+            <p className="cp-desc">{s.screensaver === "mystify" ? "Mystify draws a pair of ribbons that fold over themselves, leaving arcs of coloured light behind them." : "Blank shows a black screen when the computer is idle."} Windows 7 has no options for this saver beyond the wait time.</p>
+          </GroupBox>
+        )}
+        <p className="cp-desc">The screen saver starts after the computer has been idle for the selected time. Pressing any key, moving the mouse or clicking returns to the desktop{s.ssPassword ? ", and the logon screen is shown first because \"On resume, display logon screen\" is ticked" : ""}.</p>
       </div>
+      {preview && (
+        <div className="ss-preview-note">Previewing {s.screensaver} — click the desktop or press a key to stop</div>
+      )}
+      {void setPreview}
     </div>
   );
 }
@@ -1368,6 +1450,7 @@ const COMP: Record<string, (p: { nav: (p: string) => void }) => React.ReactNode>
   odbcad: () => <CPLaunch app="odbcad" text="ODBC Data Source Administrator manages the User, System and File data sources that programs use to reach a database." />,
   sigverif: () => <CPLaunch app="sigverif" text="File Signature Verification checks that the system files on this PC carry a valid digital signature." />,
   azman: () => <CPLaunch app="azman" text="Authorization Manager defines user roles and the tasks each role can perform in this computer's authorization store." />,
+  bsod: () => <BSODSimulator win={{ id: "cp", app: "bsod", title: "", x: 0, y: 0, w: 0, h: 0, min: false, max: false, z: 0, props: {} }} />,
   iscsi: () => <CPLaunch app="iscsi" text="iSCSI Initiator connects this computer to a storage device over the network, so its disk appears under Computer." />,
 };
 
