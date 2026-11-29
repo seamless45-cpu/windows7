@@ -10,8 +10,9 @@
  * one pixel at a time into an off-screen buffer, shades the front face with a
  * vertical gradient and lays a mirrored reflection under it.
  */
-import React, { useEffect, useRef } from "react";
-import { useStore } from "./store";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { useStore, children } from "./store";
+import { BUGCHECKS, getEvents } from "./kernel";
 
 
 /* ============================================================ Mystify */
@@ -265,3 +266,282 @@ export function Text3D() {
 }
 
 
+
+
+/* ============================================================ Bubbles
+ * Windows 7's Bubbles draws translucent spheres that rise, wobble and have a
+ * highlight plus a darker rim, over a black field. The Screen Saver Settings
+ * dialog exposes Count, Size and Shadow (and, before Vista, the colours); the
+ * art here reads those settings so the preview matches what the user set.
+ */
+export function Bubbles() {
+  const cfg = useStore((s) => s.settings.ssBubbles);
+  const ref = useRef<HTMLCanvasElement>(null);
+  useEffect(() => {
+    const cv = ref.current;
+    if (!cv) return;
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const resize = () => { cv.width = Math.round(window.innerWidth * dpr); cv.height = Math.round(window.innerHeight * dpr); };
+    resize();
+    const g = cv.getContext("2d")!;
+    const W = () => cv.width;
+    const H = () => cv.height;
+    type B = { x: number; y: number; r: number; v: number; ph: number; c: string };
+    const spawn = (): B => ({
+      x: Math.random() * W(),
+      y: H() + Math.random() * H() * 0.5,
+      r: (cfg.size || 60) * dpr * (0.45 + Math.random() * 0.8),
+      v: (0.4 + Math.random() * 1.1) * dpr,
+      ph: Math.random() * Math.PI * 2,
+      c: cfg.colors[Math.floor(Math.random() * cfg.colors.length)] || "#8fd0ff",
+    });
+    const bubbles: B[] = Array.from({ length: Math.max(3, cfg.count) }, spawn);
+    let raf = 0;
+    let last = performance.now();
+    const draw = (now: number) => {
+      const dt = Math.min(2.5, (now - last) / 16.7);
+      last = now;
+      g.fillStyle = "#000";
+      g.fillRect(0, 0, W(), H());
+      for (let i = 0; i < bubbles.length; i++) {
+        const b = bubbles[i];
+        b.y -= b.v * dt;
+        b.ph += 0.03 * dt;
+        const x = b.x + Math.sin(b.ph) * b.r * 0.25;
+        if (b.y + b.r < 0) { bubbles[i] = spawn(); continue; }
+        // faint rim, translucent body, specular highlight — three arcs
+        if (cfg.shadow) {
+          const sh = g.createRadialGradient(x - b.r * 0.25, b.y - b.r * 0.25, b.r * 0.1, x, b.y, b.r);
+          sh.addColorStop(0, hexA(b.c, 0.55));
+          sh.addColorStop(0.62, hexA(b.c, 0.12));
+          sh.addColorStop(1, hexA(b.c, 0.02));
+          g.fillStyle = sh;
+          g.beginPath(); g.arc(x, b.y, b.r, 0, 7); g.fill();
+        }
+        g.strokeStyle = hexA(b.c, 0.5);
+        g.lineWidth = Math.max(1, b.r * 0.05);
+        g.beginPath(); g.arc(x, b.y, b.r * 0.96, 0, 7); g.stroke();
+        g.fillStyle = "rgba(255,255,255,.85)";
+        g.beginPath(); g.ellipse(x - b.r * 0.34, b.y - b.r * 0.36, b.r * 0.20, b.r * 0.13, -0.6, 0, 7); g.fill();
+        g.fillStyle = "rgba(255,255,255,.35)";
+        g.beginPath(); g.arc(x + b.r * 0.3, b.y + b.r * 0.34, b.r * 0.09, 0, 7); g.fill();
+      }
+      raf = requestAnimationFrame(draw);
+    };
+    raf = requestAnimationFrame(draw);
+    const onR = () => resize();
+    window.addEventListener("resize", onR);
+    return () => { cancelAnimationFrame(raf); window.removeEventListener("resize", onR); };
+  }, [cfg.count, cfg.size, cfg.shadow, cfg.colors]);
+  return <div className="screensaver"><canvas ref={ref} /></div>;
+}
+
+/** "#rrggbb" + alpha → rgba() */
+function hexA(hex: string, a: number) {
+  const h = hex.replace("#", "");
+  const n = parseInt(h.length === 3 ? h.split("").map((c) => c + c).join("") : h, 16);
+  return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`;
+}
+
+/* ============================================================ Ribbons
+ * The "Ribbons" saver: coloured streamers that curl across the screen with a
+ * persistent trailing fade. Settings are the number of ribbons and how quickly
+ * the trail decays (Windows calls it "trail length").
+ */
+export function Ribbons() {
+  const cfg = useStore((s) => s.settings.ssRibbons);
+  const ref = useRef<HTMLCanvasElement>(null);
+  useEffect(() => {
+    const cv = ref.current;
+    if (!cv) return;
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const resize = () => { cv.width = Math.round(window.innerWidth * dpr); cv.height = Math.round(window.innerHeight * dpr); };
+    resize();
+    const g = cv.getContext("2d")!;
+    let t = 0;
+    const pal = ["#ff5ea8", "#ffd23f", "#4fd1ff", "#8affa1", "#c58bff", "#ff8a5c", "#5ce0d0", "#ff6b6b"];
+    let raf = 0;
+    const draw = () => {
+      t += 0.006;
+      g.fillStyle = `rgba(0,0,0,${cfg.trail})`;
+      g.fillRect(0, 0, cv.width, cv.height);
+      g.lineCap = "round";
+      for (let k = 0; k < cfg.count; k++) {
+        const hue = (t * 90 + k * (360 / cfg.count)) % 360;
+        g.strokeStyle = `hsla(${hue},95%,62%,.85)`;
+        g.lineWidth = (2.5 + (k % 3) * 1.7) * dpr;
+        g.beginPath();
+        const amp = cv.height * (0.18 + 0.05 * ((k * 7) % 4));
+        const speed = 1.4 + (k % 4) * 0.35;
+        for (let x = -20; x <= cv.width + 20; x += 14) {
+          const y = cv.height / 2
+            + Math.sin(x / 150 + t * speed * 2 + k) * amp
+            + Math.sin(x / 61 - t * 3.1 + k * 2) * amp * 0.24;
+          if (x === -20) g.moveTo(x, y);
+          else g.lineTo(x, y);
+        }
+        g.stroke();
+      }
+      raf = requestAnimationFrame(draw);
+    };
+    draw();
+    const onR = () => resize();
+    window.addEventListener("resize", onR);
+    return () => { cancelAnimationFrame(raf); window.removeEventListener("resize", onR); };
+  }, [cfg.count, cfg.trail]);
+  return <div className="screensaver"><canvas ref={ref} /></div>;
+}
+
+/* ============================================================ Photos
+ * Windows' "Photos" saver shows the Pictures library one picture at a time,
+ * centred on black, with an optional shuffle and a slide interval from the
+ * Settings dialog. Windows 7 accepts PNG/JPG/GIF/BMP here.
+ */
+export function Photos() {
+  const every = useStore((s) => s.settings.ssPhotos.every);
+  const shuffle = useStore((s) => s.settings.ssPhotos.shuffle);
+  const fs = useStore((s) => s.fs);
+  const pics = useMemo(
+    () => children("pics", fs).filter((n) => !n.trash && n.content?.startsWith("data:image")).map((n) => ({ id: n.id, name: n.name, src: n.content! })),
+    [fs]
+  );
+  const [i, setI] = useState(0);
+  useEffect(() => {
+    if (pics.length < 2) return;
+    const iv = setInterval(() => setI((x) => (shuffle ? Math.floor(Math.random() * pics.length) : (x + 1) % pics.length)), Math.max(1, every) * 1000);
+    return () => clearInterval(iv);
+  }, [pics.length, every, shuffle]);
+  const p = pics[i % Math.max(1, pics.length)];
+  return (
+    <div className="screensaver ss-photos">
+      {p ? (
+        <>
+          <div className="ss-photo" style={{ backgroundImage: `url("${p.src}")` }} />
+          <div className="ss-photo-cap">{p.name}</div>
+        </>
+      ) : (
+        <div className="ss-photo-empty">The Pictures library has no pictures to show. Open Pictures and add a photo, or pick another screen saver.</div>
+      )}
+    </div>
+  );
+}
+
+/* ================================================== BlueScreen (.scr)
+ * The Sysinternals BlueScreen screen saver, which Microsoft still publishes:
+ * it "authentically mimics a BSOD" and "simulates startup screens seen during
+ * a system boot", cycling between them every 15 seconds, and takes /s /c /p
+ * (and, in the real .scr, reflects the machine's own build, drivers and RAM).
+ *
+ * This is the same idea in the simulator: a genuine Windows 7 stop screen
+ * built from the selected stop code, the loaded drivers (from the kernel's own
+ * DRIVER table) and the machine's memory, followed by an optional simulated
+ * cold boot with the Windows 7 "Starting Windows" splash and a CHKDSK pass, so
+ * the prank is indistinguishable from a real crash until the mouse moves.
+ */
+export function BlueScreenSaver() {
+  const cfg = useStore((s) => s.settings.ssBsod);
+  const [phase, setPhase] = useState<"bsod" | "boot" | "chkdsk">("bsod");
+  const [code, setCode] = useState<string>(() => pickStop(cfg.stop));
+  const mem = (navigator as unknown as { deviceMemory?: number }).deviceMemory || 8;
+  const events = useMemo(() => getEvents().slice(0, 3), []);
+  const drivers = useMemo(() => ["ntoskrnl.exe", "hal.dll", "ntfs.sys", "nvstor.sys", "dxgkrnl.sys", "ndis.sys", "tcpip.sys", "audiosrv.sys"], []);
+  /* the cycle: blue screen (with a live dump counter) → optional boot/chkdsk.
+     The counter is keyed to the current screen, so a fresh stop code starts
+     again at 0 without a synchronous setState in the effect. */
+  const cycleKey = code + phase;
+  const [dc, setDc] = useState({ k: "", v: 0 });
+  useEffect(() => {
+    const iv = setInterval(() => setDc((d) => (d.k === cycleKey ? { k: cycleKey, v: Math.min(100, d.v + Math.ceil(Math.random() * 7)) } : { k: cycleKey, v: 1 })), 260);
+    return () => clearInterval(iv);
+  }, [cycleKey]);
+  const dump = dc.k === cycleKey ? dc.v : 0;
+
+  useEffect(() => {
+    const ms = cfg.cycle * 1000;
+    const t = setTimeout(() => {
+      if (phase === "bsod") {
+        if (cfg.simulateBoot) setPhase("boot");
+        else setCode(pickStop(cfg.stop));
+      } else if (phase === "boot") setPhase("chkdsk");
+      else { setPhase("bsod"); setCode(pickStop(cfg.stop)); }
+    }, phase === "bsod" ? ms : phase === "boot" ? 3200 : Math.max(2500, ms * 0.4));
+    return () => clearTimeout(t);
+  }, [phase, cfg.cycle, cfg.simulateBoot, cfg.stop]);
+
+  const info = BUGCHECKS[code as keyof typeof BUGCHECKS];
+  const params = useMemo(() => {
+    // deterministic-looking "arguments" derived from the stop code, the way the
+    // real screen prints four of the crash's parameters
+    let h = 0;
+    for (const ch of code) h = (h * 33 + ch.charCodeAt(0)) >>> 0;
+    return [0, 1, 2, 3].map((i) => "0x" + (((h >>> (i * 3)) ^ (h * (i + 3))) >>> 0).toString(16).toUpperCase().padStart(8, "0"));
+  }, [code]);
+
+  if (phase !== "bsod") {
+    return (
+      <div className="screensaver ss-bs-boot">
+        {phase === "boot" ? (
+          <>
+            <div className="ss-bs-flag">{Array.from({ length: 4 }, (_, i) => <i key={i} />)}</div>
+            <div className="ss-bs-starting">Starting Windows</div>
+            <div className="ss-bs-copy">© Microsoft Corporation</div>
+          </>
+        ) : (
+          <pre className="ss-bs-chkdsk">{`Checking file system on C:
+The type of the file system is NTFS.
+Volume label is OS.
+
+One of your disks needs to be checked for consistency. You
+may cancel the disk check, but it is strongly recommended
+that you continue.
+
+Windows will now check the disk.                         `}
+
+  {`${Math.min(100, dump)} percent complete.`}
+
+{`CHKDSK is verifying files (stage 1 of 3)...
+  ${Math.round(dump * 1.7)} file records processed.
+CHKDSK is verifying indexes (stage 2 of 3)...
+  ${Math.round(dump * 2.1)} index entries processed.
+CHKDSK is verifying security descriptors (stage 3 of 3)...
+  ${Math.round(dump * 1.4)} file SDs/SIDs processed.
+Windows is verifying free space...
+  ${Math.round(dump * 3)} free clusters processed.`}</pre>
+        )}
+      </div>
+    );
+  }
+  return (
+    <div className="screensaver ss-bsod" aria-label="Simulated bug check">
+      <div className="bsod-inner bsod-win7 ss-bs-inner">
+        <p>A problem has been detected and Windows has been shut down to prevent damage to your computer.</p>
+        <p className="ss-bs-title">{info?.title || "UNKNOWN_STOP"}</p>
+        <p>If this is the first time you&apos;ve seen this Stop error screen, restart your computer. If this screen appears again, follow these steps:</p>
+        <p>Check to make sure any new hardware or software is properly installed. If this is a new installation, ask your hardware or software manufacturer for any Windows updates you might need.</p>
+        <p>If problems continue, disable or remove any newly installed hardware or software. Disable BIOS memory options such as caching or shadowing. If you need to use Safe Mode to remove or disable components, restart your computer, press F8 to select Advanced Startup Options, and then select Safe Mode.</p>
+        <p>Technical information:</p>
+        <p className="ss-bs-stop">*** STOP: {code} ({params.join(", ")})</p>
+        <p className="ss-bs-stop">*** {drivers[0]} - Address {params[0]} base at {params[1]}, DateStamp 4a5bc14f</p>
+        <p>Collecting data for crash dump ...</p>
+        <p>Initializing disk for crash dump ...</p>
+        <p>Beginning dump of physical memory.</p>
+        <p>Dumping physical memory to disk: {Math.min(100, dump)}</p>
+        {dump >= 100 && <p>Physical memory dump complete. Contact your system admin or technical support group for further assistance.</p>}
+        <p className="ss-bs-meta">
+          {mem * 1024} MB of RAM · {drivers.length} drivers listed · {events.length} recent system event(s) on this PC
+        </p>
+      </div>
+      {cfg.restart && <div className="ss-bs-hint">Simulated restart in {cfg.cycle}s — the mouse or any key ends the screen saver</div>}
+    </div>
+  );
+}
+
+/** pick a stop code for the saver: the configured one, or a rotating random one */
+let lastStop = "";
+function pickStop(pref: string) {
+  const codes = Object.keys(BUGCHECKS);
+  if (pref && pref !== "random" && BUGCHECKS[pref as keyof typeof BUGCHECKS]) return pref;
+  const pool = codes.filter((c) => c !== lastStop);
+  lastStop = pool[Math.floor(Math.random() * pool.length)];
+  return lastStop;
+}

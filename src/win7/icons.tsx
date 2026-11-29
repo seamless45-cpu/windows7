@@ -436,6 +436,19 @@ const G: Record<string, () => React.ReactNode> = {
       </>
     );
   },
+  /* the Blue Screen of Death Simulator: a tiny blue stop screen in a monitor */
+  bsod: () => (
+    <>
+      <rect x="3" y="6" width="42" height="30" rx="2" fill="#12204a" stroke="#5f6b79" />
+      <rect x="5" y="8" width="38" height="26" fill="#0000aa" />
+      <rect x="8" y="12" width="24" height="2" fill="#e8e8ff" />
+      <rect x="8" y="16" width="30" height="2" fill="#c8c8ff" opacity=".8" />
+      <rect x="8" y="20" width="18" height="2" fill="#c8c8ff" opacity=".8" />
+      <rect x="8" y="26" width="20" height="2" fill="#ffff9e" />
+      <rect x="18" y="36" width="12" height="4" fill="#97a1ad" />
+      <rect x="10" y="40" width="28" height="5" rx="2" fill="url(#iGray)" stroke="#5f6b79" />
+    </>
+  ),
   shield: () => (
     <>
       <path d="M24 3l17 6v13c0 11-8 19-17 23C15 41 7 33 7 22V9z" fill="url(#iBlue)" stroke="#0a3a8c" />

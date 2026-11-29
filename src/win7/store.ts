@@ -61,7 +61,15 @@ export interface Settings {
   soundScheme: string;
   /** the Sounds tab's "Play Windows Startup sound" checkbox */
   playStartupSound: boolean;
-  screensaver: "none" | "bubbles" | "ribbons" | "photos" | "blank" | "mystify" | "text3d";
+  screensaver: "none" | "bubbles" | "ribbons" | "photos" | "blank" | "mystify" | "text3d" | "bluescreen" | "mystify2";
+  /** Bubbles: the count, size and the two colours Windows lets you pick */
+  ssBubbles: { count: number; size: number; shadow: boolean; colors: string[] };
+  /** Ribbons: number of ribbons and how long their trails are */
+  ssRibbons: { count: number; trail: number };
+  /** Photos: how long each picture stays up */
+  ssPhotos: { every: number; shuffle: boolean };
+  /** BlueScreen (.scr): the stop code and the reboot/chkdsk simulation */
+  ssBsod: BsodCfg;
   /** 3D Text screen saver: the words, font size and spin speed */
   ssText: string;
   ssText3D: { text: string; size: number; spin: number; surface: "solid" | "texture" | "reflective"; font: string };
@@ -107,7 +115,14 @@ export interface Settings {
   tz: number | null;
   region: string;
   /** batteryLevel is the simulated charge, charging whether it is on AC */
-  power: { plan: string; display: number; sleep: number; batteryLevel?: number; charging?: boolean };
+  power: { plan: string; display: number; sleep: number; batteryLevel?: number; charging?: boolean;
+    /** hiberfil.sys exists (powercfg /hibernate on) so the power menu shows Hibernate */
+    hibernate: boolean;
+    /** "hybrid" writes the hiberfile before sleeping, as Windows does on a desktop */
+    hybridSleep: boolean;
+    /** idle minutes before hibernating (0 = never); Windows 7 default is 180 */
+    hibernateAfter: number;
+  };
   firewall: boolean;
   autoUpdate: string;
   uac: "always" | "default" | "never";
@@ -160,7 +175,7 @@ export interface Notif { id: number; title: string; text: string; icon: string; 
 export type TaskbarBar = "address" | "links" | "desktop" | "quicklaunch";
 export const TASKBAR_BAR_IDS: TaskbarBar[] = ["address", "links", "desktop", "quicklaunch"];
 
-export type Power = "boot" | "login" | "welcome" | "desktop" | "locked" | "shuttingdown" | "off" | "sleep" | "restarting" | "logoff";
+export type Power = "boot" | "login" | "welcome" | "desktop" | "locked" | "shuttingdown" | "off" | "sleep" | "restarting" | "logoff" | "hibernating" | "resuming";
 
 export interface State {
   settings: Settings;
@@ -171,7 +186,7 @@ export interface State {
   clipboard: { ids: string[]; mode: "copy" | "cut" } | null;
   power: Power | "bsod";
   /** set when the kernel bug-checked, so the blue screen can name the stop code */
-  crash: { stop: string; driver?: string; text: string } | null;
+  crash: { stop: string; driver?: string; text: string; params: string[] } | null;
   /** diagnostics: force a driver to fail on the next boot (Control Panel) */
   brokenDriver: string | null;
   safeMode: boolean;
@@ -201,6 +216,10 @@ export interface State {
   themeMix: number | null;
   /** has a user session ever been started since this page loaded? */
   everLoggedIn: boolean;
+  /** hiberfil.sys holds a saved session, so powering on must resume rather than cold boot */
+  hibernated: boolean;
+  /** Windows 7's "Welcome"->desktop dissolve: how far through the logon transition we are */
+  logonStage: "none" | "welcome" | "fade";
 }
 
 /* --------------------------------------------------------------- defaults */
@@ -215,6 +234,10 @@ export const DEFAULTS: Settings = {
   soundScheme: "Windows Default",
   playStartupSound: true,
   screensaver: "none",
+  ssBubbles: { count: 28, size: 60, shadow: true, colors: ["#8fd0ff", "#ffffff", "#ffd28f"] },
+  ssRibbons: { count: 4, trail: 0.06 },
+  ssPhotos: { every: 6, shuffle: true },
+  ssBsod: { stop: "random", simulateBoot: true, cycle: 15, restart: true },
   ssWait: 10,
   ssPassword: true,
   ssText: "Windows 7",
@@ -260,7 +283,7 @@ export const DEFAULTS: Settings = {
   clock24: false,
   tz: null,
   region: "en-US",
-  power: { plan: "balanced", display: 10, sleep: 30, batteryLevel: 100, charging: true },
+  power: { plan: "balanced", display: 10, sleep: 30, batteryLevel: 100, charging: true, hibernate: true, hybridSleep: false, hibernateAfter: 180 },
   firewall: true,
   autoUpdate: "auto",
   uac: "default",
@@ -332,7 +355,18 @@ const strArr = (v: unknown, fb: string[] = []): string[] => (Array.isArray(v) ? 
 export const THEMES = ["aero", "basic", "classic", "hc"] as const;
 export const ICON_SIZES = ["large", "medium", "small"] as const;
 export const WP_POSITIONS = ["fill", "fit", "stretch", "tile", "center"] as const;
-export const SCREENSAVERS = ["none", "bubbles", "ribbons", "photos", "blank", "mystify", "text3d"] as const;
+export const SCREENSAVERS = ["none", "bubbles", "ribbons", "photos", "blank", "mystify", "text3d", "bluescreen", "mystify2"] as const;
+/** Sysinternals' BlueScreen screen saver: what the simulated stop screen plays */
+export interface BsodCfg {
+  /** which stop code the saver shows, or "random" */
+  stop: string;
+  /** the boot/chkdsk screen between blue screens */
+  simulateBoot: boolean;
+  /** seconds each screen is held before the next one */
+  cycle: number;
+  /** reboot after the blue screen, the way the real .scr does with /crash */
+  restart: boolean;
+}
 export const POINTERS = ["aero", "large", "black"] as const;
 export const TASKBAR_SIDES = ["bottom", "top", "left", "right"] as const;
 export const COMBINE_MODES = ["always", "never"] as const;
@@ -373,6 +407,10 @@ function sanitizeSettings(savedRaw: unknown): Settings {
   const ieSaved = obj(saved.ie);
   const aero = obj(saved.aero);
   const o3 = obj(saved.ssText3D);
+  const oB = obj(saved.ssBubbles);
+  const oR = obj(saved.ssRibbons);
+  const oP = obj(saved.ssPhotos);
+  const oBs = obj(saved.ssBsod);
   const ec = obj(saved.extraClocks);
   const ecn = obj(saved.extraClockNames);
   const defaults = obj(saved.defaults);
@@ -415,6 +453,20 @@ function sanitizeSettings(savedRaw: unknown): Settings {
       : isScheme(saved.soundScheme) ? saved.soundScheme
       : "Windows Default",
     screensaver: oneOf(saved.screensaver, SCREENSAVERS, d.screensaver),
+    ssBubbles: {
+      count: num(oB.count, d.ssBubbles.count, 3, 80),
+      size: num(oB.size, d.ssBubbles.size, 12, 160),
+      shadow: bool(oB.shadow, d.ssBubbles.shadow),
+      colors: Array.isArray(oB.colors) && oB.colors.length >= 2 ? (oB.colors as unknown[]).filter((c): c is string => typeof c === "string").slice(0, 3) : d.ssBubbles.colors,
+    },
+    ssRibbons: { count: num(oR.count, d.ssRibbons.count, 1, 10), trail: num(oR.trail, d.ssRibbons.trail, 0.01, 0.4) },
+    ssPhotos: { every: num(oP.every, d.ssPhotos.every, 1, 120), shuffle: bool(oP.shuffle, d.ssPhotos.shuffle) },
+    ssBsod: {
+      stop: str(oBs.stop, d.ssBsod.stop),
+      simulateBoot: bool(oBs.simulateBoot, d.ssBsod.simulateBoot),
+      cycle: num(oBs.cycle, d.ssBsod.cycle, 5, 600),
+      restart: bool(oBs.restart, d.ssBsod.restart),
+    },
     ssPassword: bool(obj(saved).ssPassword, d.ssPassword),
     ssText: str(obj(saved).ssText, d.ssText),
     ssText3D: {
@@ -472,6 +524,9 @@ function sanitizeSettings(savedRaw: unknown): Settings {
       plan: str(power.plan, d.power.plan),
       display: num(power.display, d.power.display, 1, 240),
       sleep: num(power.sleep, d.power.sleep, 0, 600),
+      hibernate: bool(power.hibernate, d.power.hibernate),
+      hybridSleep: bool(power.hybridSleep, d.power.hybridSleep),
+      hibernateAfter: num(power.hibernateAfter, d.power.hibernateAfter, 0, 1440),
       batteryLevel: num(power.batteryLevel, d.power.batteryLevel ?? 100, 0, 100),
       charging: bool(power.charging, d.power.charging ?? true),
     },
@@ -605,6 +660,8 @@ function init(): State {
     fade: null,
     themeMix: null,
     everLoggedIn: false,
+    hibernated: false,
+    logonStage: "none",
   };
 }
 
@@ -1556,7 +1613,7 @@ const RUN_MAP: Record<string, string> = {
   tasksched: "tasksched", resmon: "resmon", compmgmt: "compmgmt", devmgr: "devmgr", diskmgmt: "diskmgmt",
   fw: "fw", wf: "fw", secpol: "secpol", rdp: "rdp", mstsc: "rdp", sync: "sync", mobsync: "sync", migwiz: "migwiz",
   mdsched: "mdsched", memdiag: "mdsched", perfmon: "perfmon",
-  cardspace: "cardspace", openwith: "openwith", fun: "fun", bsod: "fun", crash: "fun", gettingstarted: "gettingstarted", dccw: "dccw", powershell_ise: "ise", ise: "ise", wab: "contacts",
+  cardspace: "cardspace", openwith: "openwith", fun: "fun", crash: "fun", gettingstarted: "gettingstarted", dccw: "dccw", powershell_ise: "ise", ise: "ise", wab: "contacts",
   backup: "backup", sdclt: "backup", bitlocker: "bitlocker", homegroup: "homegroup", credmgr: "credmgr", wei: "wei", msra: "ra", eudcedit: "eudc", tabtip: "tabtip", msdt: "support", wfs: "wfs", mce: "mce", ehshell: "mce", mediacenter: "mce",
   powershell: "powershell", sysrestore: "sysrestore", defender: "defender", calendar: "calendar", lusrmgr: "lusrmgr", msascui: "defender", rstrui: "sysrestore", control_management: "compmgmt",
   // Administrative Tools consoles and the display / printer subsystems
@@ -1564,6 +1621,7 @@ const RUN_MAP: Record<string, string> = {
   odbcad32: "odbcad", odbcad: "odbcad", sigverif: "sigverif", recdisc: "recdisc", colorcpl: "colorcpl",
   displayswitch: "displayswitch", netproj: "netproj", // Ctrl+P (projector) and the Accessories verb
   admintools: "admintools", iscsi: "iscsi", iscsicpl: "iscsi", azman: "azman",
+  bsod: "bsod", crashsim: "bsod", bscrnsim: "bsod",
 };
 export function runCommand(raw: string): boolean {
   let cmd = raw.trim();
@@ -1606,6 +1664,39 @@ export function runCommand(raw: string): boolean {
   if (lc === "shell:computer") return openPath("computer"), true;
   if (lc === "inetcpl.cpl") return openCP("inetopts"), true;
   if (lc === "shutdown") return shutdown(), true;
+  /* powercfg: /hibernate on|off, /h on|off, /a. Windows' own hibernation switch. */
+  const pc = /^powercfg(?:\.exe)?\s+(.*)$/i.exec(cmd);
+  if (pc) {
+    const rest = pc[1].trim();
+    if (/^\/?(hibernate|h)\s+(on|off)$/i.test(rest)) {
+      const on = /on$/i.test(rest);
+      setSettings({ power: { ...state.settings.power, hibernate: on } });
+      msgBox({ title: "PowerCfg", text: on
+        ? "Hibernation is now enabled. The hiberfil.sys file was created and Hibernate now appears on the Start menu's power button menu."
+        : "Hibernation is now disabled. The hiberfil.sys file was deleted and Hibernate no longer appears on the power button menu.", icon: "info" });
+      lsSet("win7.hiberfil", on);
+      return true;
+    }
+    if (/^\/?a$/i.test(rest) || !rest) {
+      const p = state.settings.power;
+      const lines = [
+        "The following sleep states are available on this system:",
+        "    Standby ( S1 )",
+        "    Standby ( S3 )",
+        ...(p.hibernate ? ["    Hibernate"] : []),
+        ...(p.hibernate && p.hybridSleep ? ["    Hybrid Sleep"] : []),
+        "    Fast Startup",
+        "",
+        "The following sleep states are not available on this system:",
+        ...(p.hibernate ? [] : ["    Hibernate", "        The hibernate settings have been disabled (powercfg /hibernate off)."]),
+        ...(p.hybridSleep ? [] : ["    Hybrid Sleep", "        Hibernation is not enabled on this system."]),
+      ];
+      msgBox({ title: "PowerCfg", text: lines.join("\n"), icon: "info" });
+      return true;
+    }
+    msgBox({ title: "PowerCfg", text: "Usage: powercfg /hibernate [on|off]\n       powercfg /a", icon: "info" });
+    return true;
+  }
   if (lc === "services.msc" || lc === "services") return openApp("services"), true;
   if (lc === "msconfig" || lc === "msconfig.exe") return openApp("msconfig"), true;
   if (lc === "osk" || lc === "osk.exe") return openApp("osk"), true;
@@ -1644,6 +1735,7 @@ export function runCommand(raw: string): boolean {
   if (lc === "perfmon.msc" || lc === "perfmon.exe" || lc === "perfmon") return openApp("perfmon"), true;
   if (lc === "printmanagement.msc") return openApp("printmgmt"), true;
   if (lc === "iscsicpl.exe" || lc === "iscsicpl") return openApp("iscsi"), true;
+  if (lc === "bsod" || lc === "bsod.exe" || lc === "crashsim" || lc === "bluescreen" || lc === "bscrnsim") return openApp("bsod"), true;
   if (lc === "azman.msc" || lc === "azman") return openApp("azman"), true;
   if (lc === "admintools" || lc === "administrative tools" || lc === "admin tools" || lc === "administrative_tools.msc") return openApp("admintools"), true;
   if (lc === "odbcad32.exe") return openApp("odbcad"), true;
@@ -1678,13 +1770,31 @@ export function runCommand(raw: string): boolean {
  * Bug check: the kernel has stopped. Windows 7 shows the blue screen for a
  * moment and then restarts; here it stays until you click, then reboots.
  */
+/**
+ * The four parameters a real stop screen prints after the code. Windows takes
+ * them from the fault registers at the point of the bug check; here they are
+ * derived from the stop code and the failing driver so a given combination
+ * always reports the same numbers (and so the screen looks exactly as long as
+ * the real one, which always has four).
+ */
+export function crashParams(stop: string, driver = "ntoskrnl.exe", seed = 0) {
+  let h = 0x811c9dc5;
+  const src = stop + "|" + driver + "|" + seed;
+  for (let i = 0; i < src.length; i++) { h ^= src.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; }
+  const next = () => { h ^= h << 13; h >>>= 0; h ^= h >>> 17; h ^= h << 5; h >>>= 0; return h; };
+  return [0, 1, 2, 3].map((i) => {
+    const v = i === 0 ? (next() | 0x80000000) >>> 0 : next();
+    return "0x" + v.toString(16).toUpperCase().padStart(8, "0");
+  });
+}
+
 export function bugCheck(stop: string, driver?: string) {
   const text = bugcheckText(stop as StopCode, driver);
   logEvent("Critical", EVENT_IDS.bugCheck.source, EVENT_IDS.bugCheck.id, `${EVENT_IDS.bugCheck.text} Stop code ${stop}${driver ? ` (${driver})` : ""}.`);
   if (driver) logEvent("Error", EVENT_IDS.driverFail.source, 7000, EVENT_IDS.driverFail.text.replace("%s", driver), "System");
   setState({
     power: "bsod",
-    crash: { stop, driver, text },
+    crash: { stop, driver, text, params: crashParams(stop, driver || "ntoskrnl.exe") },
     startOpen: false,
     flyout: null,
     menu: null,
@@ -1723,6 +1833,44 @@ export function mixTheme(patch: Partial<Settings>, ms = 300) {
   setSettings(patch);
   setState({ themeMix: Date.now() });
   window.setTimeout(() => setState({ themeMix: null }), ms + 80);
+}
+
+/**
+ * Hibernate (Windows 7: Start menu ▸ arrow ▸ Hibernate, or `shutdown /h`).
+ *
+ * Windows writes the whole session to hiberfil.sys, shows "Hibernating…" over
+ * the same blue session screen it uses for sleep, and powers the machine off.
+ * Pressing power afterwards replays the boot manager and shows
+ * **"Resuming Windows"** — not "Starting Windows" — because winresume.exe
+ * restored the saved image instead of starting a fresh kernel.
+ */
+export function hibernate() {
+  if (!state.settings.power.hibernate) {
+    msgBox({
+      title: "Hibernate",
+      text: "Hibernation is not enabled on this computer.\n\nOpen an elevated command prompt and type \"powercfg /hibernate on\" to create hiberfil.sys.",
+      icon: "warn",
+    });
+    return;
+  }
+  logEvent("Information", "Microsoft-Windows-Kernel-Power", 42, "The system is entering hibernation.", "System");
+  fadeThrough(() => setState({ power: "hibernating" }), 260);
+  setTimeout(() => fadeThrough(() => setState({ power: "off", hibernated: true, windows: getState().windows, focus: null }), 300), 2600);
+}
+
+/** Power on after hibernation: winresume.exe replays the saved image. */
+export function resumeFromHibernate() {
+  if (!state.hibernated) return setState({ power: "boot" });
+  setState({ power: "resuming" });
+}
+
+/** The Simulate Power Button on the chassis / the power dialog's Hibernate. */
+export function powerButton() {
+  if (state.power === "off") {
+    if (state.hibernated) return resumeFromHibernate();
+    return setState({ power: "boot" });
+  }
+  if (state.power === "desktop") return hibernate();
 }
 
 export function shutdown() {

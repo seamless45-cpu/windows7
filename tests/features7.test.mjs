@@ -157,5 +157,55 @@ check("Start menu has the folder entry", /app\("admintools", "Administrative Too
 check("iSCSI Initiator is implemented", /export function IscsiInitiator/.test(inbox) && /iscsicpl/.test(store));
 check("Authorization Manager is implemented", /export function AuthorizationManager/.test(inbox) && /azman/.test(store));
 
+/* ------------------------------------- Blue Screen of Death Simulator (bsod) */
+const bsim = await src("src/win7/apps/BSODSim.tsx");
+const css2 = await src("src/app/win7-apps.css");
+const sys = await src("src/win7/system.tsx");
+const savers = await src("src/win7/Screensavers.tsx");
+check("the BSOD simulator is a registered app", /\bbsod: \{ title: "Blue Screen of Death Simulator"/.test(registry) && /bsod: BSODSimulator/.test(appmap));
+check("Run accepts bsod / crashsim", /lc === "crashsim"/.test(store) && /bsod: "bsod"/.test(store));
+check("the simulator offers stop codes beyond the kernel's own", /MANUALLY_INITIATED_CRASH/.test(bsim) && /DRIVER_POWER_STATE_FAILURE/.test(bsim));
+check("the simulator models the i8042prt CrashOnCtrlScroll trick", /CrashOnCtrlScroll/.test(bsim) && /i8042prt/.test(bsim));
+check("the simulator can write MEMORY.DMP and log BugCheck 1001", /MEMORY\.DMP/.test(bsim) && /BugCheck", 1001/.test(bsim));
+check("the simulator can crash the session for real", /bugCheck\(stop, driver\)/.test(bsim));
+check("the simulator previews the exact stop screen", /bsim-prev-screen/.test(bsim) && /Collecting data for crash dump/.test(bsim));
+check("the simulator feeds the BlueScreen screen saver", /screensaver: "bluescreen"/.test(bsim));
+/* the real Windows 7 stop screen: full paragraph block, four parameters */
+check("the stop screen prints the full Win 7 paragraph block", /Disable BIOS memory options such as caching or shadowing/.test(sys) && /press F8 to select Advanced Startup Options/.test(sys));
+check("the STOP line prints four hex parameters", /crashParams/.test(store) && /params\.join\(", "\)/.test(sys));
+check("the stop screen dumps physical memory and restarts", /Dumping physical memory to disk/.test(sys) && /Physical memory dump complete/.test(sys));
+check("the BSOD names the failing module with its base address", /base at FFFFF880/.test(sys));
+check("Control Panel and the Start menu list the simulator", /bsod: \{ title: "Blue Screen of Death Simulator"/.test(cp) && /app\("bsod", "Blue Screen of Death Simulator"\)/.test(menu));
+
+/* ----------------------------------------------------- hibernate (Win 7) */
+check("hibernate is a power state with its own screen", /"hibernating"/.test(sys) && /Hibernating…/.test(sys) && /case "hibernating"/.test(sys));
+check("resuming shows \"Resuming Windows\" instead of \"Starting Windows\"", /Resuming Windows/.test(sys) && /case "resuming": return <BootScreen \/>/.test(sys));
+check("hibernate() saves the session and powers off", /export function hibernate\(\)/.test(store) && /hibernated: true/.test(store));
+check("powercfg /hibernate on|off is implemented", /powercfg/.test(store) && /hibernate\|h\)\\s\+\(on\|off\)/.test(store));
+check("cmd.exe shutdown /h hibernates", /Hibernating\.\.\./.test(await src("src/win7/apps/SystemApps.tsx")));
+check("Power Options can enable hibernation, hybrid sleep and the idle timeout", /Enable hibernation \(creates hiberfil.sys\)/.test(cp) && /Allow hybrid sleep/.test(cp) && /Hibernate after:/.test(cp));
+check("the idle watcher hibernates after the hibernate timeout", /p\.hibernateAfter/.test(await src("src/win7/Shell.tsx")));
+
+/* --------------------------------------------- screen savers reworked */
+check("Bubbles, Ribbons, Photos and BlueScreen are real savers", /export function Bubbles/.test(savers) && /export function Ribbons/.test(savers) && /export function Photos/.test(savers) && /export function BlueScreenSaver/.test(savers));
+check("the BlueScreen saver cycles to a simulated boot and CHKDSK", /Starting Windows/.test(savers) && /CHKDSK is verifying files/.test(savers));
+check("the saver list includes BlueScreen and Blank", /"bluescreen", "mystify2"\] as const/.test(store));
+check("Screen Saver Settings exposes per-saver options", /Bubbles Settings/.test(cp) && /Ribbons Settings/.test(cp) && /BlueScreen Settings/.test(cp) && /3D Text Settings/.test(cp));
+check("Screen Saver Settings can preview the chosen saver", /setState\(\{ screensaverOn: true \}\)/.test(cp));
+check("\"On resume, display logon screen\" locks the session", /ssPassword && st\.power === "desktop"\) lock\(\)/.test(sys));
+
+/* ------------------------------------------------------- Aero + motion */
+const aero = await src("src/win7/aero.tsx");
+check("Flip 3D draws an angled stack of cards", /rotateY\(32deg\)/.test(aero) && /flip3d-card/.test(aero));
+check("Flip 3D draws a reflection of the nearest cards", /flip3d-refl/.test(aero) && /flip3d-refl/.test(css2));
+check("Flip 3D names the window that will open", /flip3d-caption/.test(aero));
+check("the active Aero frame has a coloured glow and a bright rim", /\.win\.active \{[\s\S]{0,400}inset 0 0 0 1px rgba\(255,255,255,\.9\)[\s\S]{0,200}0 0 22px rgba\(var\(--gc\)/.test(css));
+check("the inactive Aero frame drops to a faint tint", /\.win\.inactive \{ background: rgba\(var\(--gc\), calc\(var\(--ga\) \* \.34\)\)/.test(css));
+check("the Aero caption text keeps its glow", /\.win\.active \.w-title-text \{[\s\S]{0,220}0 0 17px rgba\(255,255,255,\.6\)/.test(css));
+check("jump lists use the Aero glass panel and section rules", /\.jl-sec \{[\s\S]{0,200}border-top: 1px solid #dfe7f1/.test(css2) && /\.jl-item:hover \{[\s\S]{0,160}box-shadow: inset 0 0 0 1px rgba\(255,255,255,\.85\)/.test(css2));
+check("windows open over 225 ms and close over 155 ms, both linear in DWM's terms", /animation: winopen \.225s/.test(css) && /\.win\.closing \{[^}]*\.155s/.test(css));
+check("the secure-desktop fade is linear each way", /\.fade-black\.out \{ animation: fadeto \.26s linear/.test(css) && /\.fade-black\.in \{ animation: fadefrom \.3s linear/.test(css));
+check("the caption lights up just after the frame", /\.win \.w-title, \.win \.w-btns \{ animation: captionin \.26s linear \.04s both/.test(css));
+
 console.log(failures ? `\n${failures} check(s) failed` : "\nall checks passed");
 process.exit(failures ? 1 : 0);

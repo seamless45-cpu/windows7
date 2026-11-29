@@ -531,3 +531,118 @@ This build now does the same:
 | --- | --- | --- |
 | **iSCSI Initiator** (`iscsicpl.exe`) | `iscsi` | General / Discovery / Targets / Volumes and Devices / RADIUS tabs. Quick Connect validates the IPv4 portal, "discovers" a target after a delay, Connect takes it to *Connected* and logs an iSCSI event (id 12), Disconnect logs id 13; targets persist in `win7.iscsi`. |
 | **Authorization Manager** (`azman.msc`) | `azman` | Console tree of Applications / User Roles / Task Definitions; role membership (the real user accounts) and per-role task assignment persist in `win7.azman` and `win7.azman.tasks`. |
+
+## Blue Screen of Death Simulator (`bsod.exe`)
+
+The seventh task pass added a stop-screen simulator modelled on the two tools people really
+use to fake a crash:
+
+- **Sysinternals BlueScreen** (`BLUESCRN.SCR`, Mark Russinovich, 1996, still published by
+  Microsoft on sysinternals.com). Its own description is the spec: it "accurately simulates
+  Blue Screens, but simulated reboots as well (complete with CHKDSK)… it cycles between
+  different Blue Screens and simulated boots every 15 seconds or so" and "virtually all the
+  information shown is obtained from your system configuration — its build number, processor
+  revision, loaded drivers and addresses, disk drive characteristics and memory size". It is
+  a `.scr`, so it takes `/s` (run), `/c` (configure) and `/p` (preview).
+- **CrashOnCtrlScroll**: `HKLM\SYSTEM\CurrentControlSet\Services\i8042prt\Parameters\
+  CrashOnCtrlScroll = 1` makes **Ctrl+ScrollLock** bug-check the machine with **0xE2
+  MANUALLY_INITIATED_CRASH**, Microsoft's documented way to force a dump from a hung desktop.
+
+What the program does (`src/win7/apps/BSODSim.tsx`, Run alias `bsod`, `crashsim`, also in
+Control Panel ▸ System and Security and the Start menu's System Tools group):
+
+| Tab | Behaviour |
+| --- | --- |
+| Stop screen | Picks a stop code (the kernel's six plus 0xE2, 0x9F, 0x7E, 0x24, 0xD1, 0x8E), the failing driver, and shows the four parameters Windows prints. The parameters are derived from code + driver so a given pair always reports the same numbers. *Preview* renders the exact stop screen inside the window. *Write MEMORY.DMP now* creates a real `C:\Windows\MEMORY.DMP` and logs BugCheck 1001. |
+| Crash | *Crash now* takes the session down the real `bugCheck()` path; *Crash with a boot failure* raises 0x7B. *Arm Ctrl+ScrollLock* writes the registry value's simulated twin (`win7.crashonctrlscroll`) and installs the key handler, so the combination bug-checks with 0xE2 from anywhere. *Unattended crash* crashes once after N seconds, with a live countdown that can be cancelled. |
+| Screen saver | Applies the current stop code to the **BlueScreen** screen saver, toggles the simulated boot/CHKDSK stage and the cycle time (5–120 s). |
+| About | The two source tools, quoted. |
+
+The 0xE2 path logs Kernel-Power 41 first, as Windows does, and the dump/event is visible in
+Event Viewer and Reliability Monitor afterwards.
+
+### The real stop screen
+
+`BlueScreenOfDeath` in `src/win7/system.tsx` now prints the whole Windows 7 block rather than
+the first four lines of a text blob:
+
+1. `A problem has been detected and Windows has been shut down to prevent damage to your computer.`
+2. the stop-code title (`IRQL_NOT_LESS_OR_EQUAL`, …)
+3. the two "If this is the first time…" / "Check to make sure any new hardware…" paragraphs
+4. the "If problems continue, disable or remove any newly installed hardware… disable BIOS memory
+   options… press F8…" paragraph
+5. `Technical information:` and `*** STOP: 0x0000001A (0x00041284, 0x003A4001, 0x00000000, 0xC0802000)`
+6. `*** nvlddmkm.sys - Address FFFFF88001339C7C base at FFFFF88001248000, DateStamp 4a5bc14f`
+7. `Collecting data for crash dump …` / `Initializing disk for crash dump …` / `Beginning dump of
+   physical memory.` / `Dumping physical memory to disk: <n>` / `Physical memory dump complete.` /
+   `Contact your system admin or technical support group for further assistance.`
+8. the restart countdown and `Dump size: <n> MB of <n> MB RAM.`
+
+`crashParams()` in `store.ts` generates the four parameters; `win7.bsod.dump` and
+`win7.bsod.countdown` still switch the dump lines and the countdown off.
+
+## Hibernate
+
+`hibernate()` (`store.ts`) writes the session away the way `powercfg /hibernate on` +
+Start ▸ *Hibernate* does:
+
+- The new power states are **`hibernating`** (the blackout screen with the "Hibernating… the
+  session is being saved to hiberfil.sys" line and the power button) and **`resuming`**.
+- The machine lands in `off` with `hibernated: true`. Pressing the power button then takes the
+  **`resuming`** path, which shows **"Resuming Windows"** — not "Starting Windows" — because
+  winresume restored the image; the boot screen also notes `winresume.exe restored the saved
+  session`, and resume finishes in 3 s rather than the cold boot's 5.2 s.
+- `Power ▸ hibernate`, `hybridSleep` and `hibernateAfter` (default 180 min) are real settings.
+  `hybridSleep` logs Kernel-Power 42 ("entering hybrid sleep") before the S3 screen, and the
+  idle watcher in `Shell.tsx` hibernates once `hibernateAfter` minutes pass.
+- **Start menu power flyout**: Hibernate is inserted between *Sleep* and *Shut down* only while
+  `settings.power.hibernate` is on; the logon screen's power menu behaves the same way.
+- **`powercfg` in Run** and in cmd.exe: `/hibernate on|off`, `/h on|off` (creates or deletes
+  hiberfil.sys and toggles the menu entry) and `/a` (the full "sleep states available / not
+  available on this system" report). `shutdown /h`, `/s`, `/r`, `/l`, `/a` and `/t <sec>` work in
+  cmd.exe.
+- **Power Options** gained a *Sleep and hibernation* group: enable hibernation, allow hybrid
+  sleep, the *Hibernate after* timeout, the hiberfil.sys size, *Hibernate now* and the
+  `powercfg /hibernate` equivalent.
+
+## Screen savers
+
+`SCREENSAVERS` is now `none, blank, bubbles, mystify, ribbons, photos, text3d, bluescreen`, and
+`Screensaver` (`system.tsx`) is a real switch over separate components in `Screensavers.tsx`:
+
+| Saver | Implementation |
+| --- | --- |
+| **Bubbles** | Rising translucent spheres with a rim, specular highlight and shadow; count, size, shadow and a colour set from the settings dialog. |
+| **Ribbons** | Eight-hue streamers with a persistent trail fade; number of ribbons and trail length are settings. |
+| **Photos** | The Pictures library, one picture at a time with a fade, shuffle and slide speed (Fast/Medium/Slow/Very slow); explains itself when the library is empty. |
+| **Blank** | Plain black, as Windows' own Blank.scr. |
+| **BlueScreen** | The Sysinternals saver: a stop screen built from the chosen stop code, this PC's memory and driver list, a live dump counter, then a simulated *Starting Windows* splash and a CHKDSK pass, cycling every 5–120 s. |
+| Mystify / 3D Text | As before, still driven by `ssText3D`. |
+
+The dismissal follows the `.scr` contract: the first pointer move/down, key or wheel stops the
+saver, and when **On resume, display logon screen** is ticked the session goes to the lock screen
+(`lock()`) instead of straight back to the desktop. **Screen Saver Settings** (Control Panel ▸
+Appearance ▸ *Change screen saver*) now has the little monitor preview, the *Wait* box with its
+hour conversion, the logon-screen tick, *Preview* (which really starts the saver full-screen) and
+a per-saver settings panel for every saver.
+
+## Aero, the slider and the transitions
+
+- **Flip 3D** (`aero.tsx`) is a true angled stack: each window is turned `rotateY(32deg)`, stepped
+  `118 px` sideways and `300 px` back, with a diagonal glass sheen, a shadow that deepens with
+  depth, a mirror reflection of the three nearest cards on the glass floor, and the selected
+  window's title printed under the stack.
+- **Aero frame** (`win7.css`): the active frame has a 1 px black key line, a bright 1 px inner rim,
+  a 38 px inner glass bloom, a 22 px halo tinted with the window colour and a long soft drop
+  shadow; the inactive frame drops to a 34 % tint with no glow, and the active caption text keeps
+  its white glow. Jump lists are glass panels with hairline section rules and an inset-white hot
+  row.
+- **Slider** (`ui.tsx` + `win7.css`): a 4 px trough with the `#8a8f94` rim and an **11 × 21**
+  Aero trackbar thumb (not the old 21 px square) with grip lines, hot/pressed blue states, a
+  focus ring, a value tooltip while dragging, and keys — arrows step, Page Up/Down move a tenth,
+  Home/End jump to the ends. The vertical volume trough rotates the same art to 21 × 11.
+- **Transitions**: DWM's timings are unchanged (open 225 ms on `cubic-bezier(.2,.7,.3,1)`, close
+  155 ms, minimize/restore and maximize/restore 250 ms linear), the caption row lights up 40 ms
+  after the frame opens, the secure-desktop fade is linear in both directions (260 ms out,
+  300 ms in), and every one of these is skipped when *Animate windows when minimizing and
+  maximizing* is off.

@@ -2,7 +2,7 @@
 import React, { useEffect, useRef } from "react";
 import {
   useStore, getState, setState, view, closeAllMenus, toggleStart, showDesktop, openApp, openPath, lock, closeWin, focusWin, maxWin, snapWin, minWin, hideMenu, openCP, setSettings, setWin, workArea, notify,
-  flipStart, flipCommit, flipCancel, jumpTouch, closeJumpList, openJumpList, toggleFlyout,
+  flipStart, flipCommit, flipCancel, jumpTouch, closeJumpList, openJumpList, toggleFlyout, hibernate,
   minimizeAll, restoreMinimized, activateTaskbarSlot, taskbarFocus,
 } from "./store";
 import { APPS } from "./registry";
@@ -19,6 +19,7 @@ import { FadeLayer, ThemeMix } from "./Transitions";
 import { playClick, preload, unlockAudio } from "./sound";
 import { CURSOR_CSS } from "./cursors";
 import { installSoftKeyboardGuard } from "./softKeyboard";
+import { logEvent } from "./kernel";
 import { usePwa } from "./pwa";
 
 /**
@@ -339,7 +340,21 @@ export default function Shell() {
     ev.forEach((n) => window.addEventListener(n, bump, { passive: true }));
     const iv = setInterval(() => {
       const st = getState();
-      if (st.power === "desktop" && st.settings.power.sleep > 0 && Date.now() - last > st.settings.power.sleep * 60000) { setState({ power: "sleep" }); last = Date.now(); return; }
+      /* Windows 7 checks the idle timers in order: display off, sleep, then
+         hibernate (and hybrid sleep writes the hiberfile on the way into S3). */
+      const idleMin = (Date.now() - last) / 60000;
+      const p = st.settings.power;
+      if (st.power === "desktop" && p.hibernate && p.hibernateAfter > 0 && idleMin > p.hibernateAfter) {
+        hibernate();
+        last = Date.now();
+        return;
+      }
+      if (st.power === "desktop" && p.sleep > 0 && idleMin > p.sleep) {
+        if (p.hybridSleep && p.hibernate) logEvent("Information", "Microsoft-Windows-Kernel-Power", 42, "The system is entering hybrid sleep: the session was written to hiberfil.sys before S3.", "System");
+        setState({ power: "sleep" });
+        last = Date.now();
+        return;
+      }
       if (st.power !== "desktop" || st.screensaverOn || st.settings.screensaver === "none") return;
       if (Date.now() - last > st.settings.ssWait * 60000) setState({ screensaverOn: true });
     }, 5000);

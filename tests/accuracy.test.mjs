@@ -91,7 +91,12 @@ for (const item of powerOrder) {
   plast = i;
 }
 check("shutdown menu matches Win 7 order", pordered);
-check("Hibernate is not a separate power item", !powerBlock.includes('"Hibernate"'));
+/* Hibernate is conditional, not unconditional: Windows only shows it in the
+   arrow menu when hiberfil.sys exists (powercfg /hibernate on). The entry must
+   therefore sit inside a settings.power.hibernate guard, between Sleep and
+   Shut down — it never replaces an unconditional item. */
+check("Hibernate appears only when hibernation is enabled", /\.\.\.\(settings\.power\.hibernate \? \[\["Hibernate"/.test(powerBlock));
+check("Hibernate sits between Sleep and Shut down", powerBlock.indexOf('"Hibernate"') > powerBlock.indexOf('["Sleep"') && powerBlock.indexOf('"Hibernate"') < powerBlock.indexOf('["Shut down"'));
 
 /* --------------------------------------------------------------- New submenu */
 const newMenu = joined.slice(joined.indexOf('mk("Folder"'), joined.indexOf("Compressed (zipped) Folder"));
@@ -136,7 +141,12 @@ check("Start menu left pane can scroll inside a short panel", /\.sm-left \{[^}]*
 check("check boxes and radios use the 13 px Win 7 art", /\.w7 input\[type="checkbox"\], \.w7 input\[type="radio"\] \{[^}]*width: 13px; height: 13px/.test(css));
 check("check boxes and radios share one Aero style", /\.w7 input\[type="radio"\] \{ border-radius: 50%; \}/.test(css));
 check("the checked glyph is a navy tick / dot, not a background image", /input\[type="checkbox"\]:checked::after[^}]*border-left: 2px solid #12456e/.test(css) && /input\[type="radio"\]:checked::after/.test(css));
-check("sliders use the 21 px Win 7 thumb", /\.w7 input\[type="range"\]::-webkit-slider-thumb \{[\s\S]{0,120}width: 21px; height: 21px/.test(css));
+/* The Aero trackbar thumb is an 11 x 21 rounded rectangle (the height is the
+   control's, the width is narrow); a 21 x 21 square was the old, wrong art. */
+check("sliders use the 11 x 21 Win 7 trackbar thumb", /\.w7 input\[type="range"\]::-webkit-slider-thumb \{[\s\S]{0,120}width: 11px; height: 21px;/.test(css));
+check("the vertical volume trough rotates the same thumb to 21 x 11", /\.w7 input\[type="range"\]\.vert::-webkit-slider-thumb \{[\s\S]{0,80}width: 21px; height: 11px/.test(css));
+check("sliders show the value tooltip while dragging", /w7slide-tip/.test(await src("src/win7/ui.tsx")));
+check("sliders handle Home/End/PageUp/PageDown", /PageUp/.test(await src("src/win7/ui.tsx")) && /"Home"/.test(await src("src/win7/ui.tsx")));
 check("sliders have the Aero hover glow", /input\[type="range"\]:hover::-webkit-slider-thumb \{[^}]*0 0 5px rgba\(120,200,255/.test(css));
 check("taskbar buttons are 56 px (40 px with small icons)", /\.tb-btn \{[^}]*min-width: 56px/.test(css) && /\.small \.tb-btn \{ min-width: 40px; \}/.test(css));
 check("taskbar glyphs are 24 px (16 px small)", /size=\{tb\.small \? 16 : 24\}/.test(tb));

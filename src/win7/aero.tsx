@@ -136,30 +136,58 @@ export function Flip3D() {
   if (!flip) return null;
   const wa = workArea(getState());
   const list = flip.ids.map((id) => windows.find((w) => w.id === id)).filter(Boolean) as Win[];
+  const cur = flip.idx % Math.max(1, list.length);
+  /* Aero Flip 3D stacks the windows in a receding diagonal: each one is turned
+     about 32° off the viewer, stepped back and up, and drawn with a mirror
+     reflection and a soft shadow. The frontmost card is the one Win+Tab will
+     open; the title sits under the stack the way the real task switcher shows
+     the application name. */
   return (
     <div className="flip3d" onClick={flipCommit} onContextMenu={(e) => { e.preventDefault(); flipCancel(); }}>
-      <div className="flip3d-stage">
+      <div className="flip3d-stage" style={{ perspective: 1600, perspectiveOrigin: "50% 42%" }}>
         {list.map((w, i) => {
-          const off = i - (flip.idx % Math.max(1, list.length));
+          const off = i - cur;
           const abs = Math.abs(off);
+          if (abs > 6) return null;
           return (
             <div
               key={w.id}
               className={"flip3d-card" + (off === 0 ? " front" : "")}
               style={{
-                transform: `translate3d(${off * 120}px, ${off * -26}px, ${-abs * 180}px) rotateY(${-off * 6}deg) scale(${1 - abs * 0.02})`,
-                zIndex: 100 - abs,
-                opacity: abs > 4 ? 0 : 1,
+                transform: `translate3d(${off * 118}px, ${off * -34}px, ${-off * 300}px) rotateY(32deg) rotateX(-2deg) scale(${1 + abs * 0.012})`,
+                zIndex: 200 - abs,
+                opacity: 1,
               }}
-              onPointerDown={(e) => { e.stopPropagation(); setState({ flip: { ...flip, idx: (flip.idx + off + list.length * 2) % list.length } }); }}
+              onPointerDown={(e) => { e.stopPropagation(); setState({ flip: { ...flip, idx: (cur + off + list.length * 2) % list.length } }); }}
             >
-              <div className="flip3d-title"><Icon name={appIcon(w.app)} size={16} />{w.title}</div>
-              <div className="flip3d-body">{w.id === focus ? <Icon name={appIcon(w.app)} size={72} /> : <Icon name={appIcon(w.app)} size={72} />}</div>
+              <div className="flip3d-title"><Icon name={appIcon(w.app)} size={16} /><span>{w.title}</span></div>
+              <div className="flip3d-body"><Icon name={appIcon(w.app)} size={72} /></div>
+              {/* the glass sheen that makes the card read as a live window */}
+              <div className="flip3d-sheen" aria-hidden="true" />
             </div>
           );
         })}
+        {/* mirrored copies of the front three cards give the glass floor Aero draws */}
+        {list.map((w, i) => {
+          const off = i - cur;
+          const abs = Math.abs(off);
+          if (abs > 2) return null;
+          return (
+            <div
+              key={"r" + w.id}
+              className="flip3d-refl"
+              aria-hidden="true"
+              style={{
+                transform: `translate3d(${off * 118}px, ${off * -34}px, ${-off * 300}px) rotateY(32deg) rotateX(-2deg) scaleY(-1) translateY(-100%)`,
+                zIndex: 190 - abs,
+                opacity: abs === 0 ? 0.32 : 0.18,
+              }}
+            />
+          );
+        })}
       </div>
-      <div className="flip3d-hint">Release the Windows key to open the selected window · Esc to cancel</div>
+      <div className="flip3d-caption">{list[cur]?.title}</div>
+      <div className="flip3d-hint">Release the Windows key to open the selected window · Esc to cancel · Tab to cycle</div>
       {void wa}
     </div>
   );
