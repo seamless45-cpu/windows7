@@ -765,7 +765,8 @@ taskbar (`z-index: 40000`, below the saver's 90000) and with no taskbar button.
   displaces the midpoint perpendicular to the chord, then recurses on both halves, shrinking
   the displacement by 0.52 each level. The endpoints are never displaced, so the channel
   **lands exactly on the tap**; the fractal dimension is the character of a stepped leader.
-  The channel is instead a **persistent-direction walk grown upward from the tap** (`channel()`):
+  The channel is instead a **persistent-direction walk grown downward from the cloud base**
+  (`channel()`), landing on the tap:
   each step keeps the previous heading with a strong bias, occasionally snaps to a new one, and
   is pulled back toward the vertical axis — so the result is long straight runs joined by sharp
   kinks, which is how a real return stroke reads, rather than the uniformly wobbly line that
@@ -773,6 +774,14 @@ taskbar (`z-index: 40000`, below the saver's 90000) and with no taskbar button.
   walk drifted and never landed, and midpoint displacement made a rope). Branches leave kinks,
   are shorter and thinner, and `buildChannel()` adds a sibling stroke (70 % of strikes) and an
   occasional far-field channel (38 %).
+  **The walk goes down, not up.** A strike is initiated at the cloud base and propagates toward
+  the ground, so `buildChannel()` computes the cloud end (`head`) from the tap and walks with
+  heading `+π/2` — straight down the screen — landing on the tap. The previous version grew the
+  same walk *upward from the tap*, which draws the identical geometry backwards: the fine
+  branching end sat at the ground and the terminus at the cloud, the exact opposite of a real
+  leader, which branches in the cloud and terminates sharply at ground. The far-field channel
+  is also clamped to stay on screen now, so it can no longer enter as a cut-off line at the top
+  edge.
 - **10 ms channel reseeding.** The strike's first frame is painted synchronously, then a
   `requestAnimationFrame` loop re-walks the channel every **10 ms** (`RESEED_MS`), with a fresh
   seed each time, for the 420 ms the strike lasts — about 40 new channel geometries. On a
@@ -807,11 +816,28 @@ taskbar (`z-index: 40000`, below the saver's 90000) and with no taskbar button.
   `SHAKE_MS` (see above), not over the channel's life.
 - **Sound is real clips, not synthesis.** `playThunder` fires the Windows `ir_inter` clip as the
   crack and the `tada` clip slowed to 0.55× as the rolling rumble, delayed by distance.
-- **Motion blur is real, and free when off.** The same loop writes
-  `filter: blur(‖(dx,dy)‖ × 0.16 px)` on the layer, so a violent frame smears more than a
-  settling one. The bubble toggle sets `filter: none` outright. A frame-time guard drops the
-  blur automatically if the display cannot hold ~24 ms frames (`autoOff`, shown in the label),
-  so the effect degrades instead of lagging.
+- **Motion blur is a velocity smear, not a Gaussian.** It used to be
+  `filter: blur(‖(dx,dy)‖ × 0.16 px)` on the whole storm layer — a real blur filter over a
+  1.2 × viewport, re-rasterised every frame at a changing radius. That is expensive, and it is
+  also *wrong*: a camera blur is directional, and it affects what is moving. The rework draws
+  four `.lt-streak` slivers **outside** `.lt-world` (so they are neither shaken nor blurred
+  themselves), rotated to the direction of travel (`atan2(dy, dx)`) and stretched and faded in
+  proportion to speed. Every one is a `transform` + `opacity`: compositor work, no filter, no
+  full-screen pass. The toggle and the end of a shake set their opacity to 0. The frame-time
+  guard still exists for the remaining compositor cost.
+- **The capture is drawn 1:1 at device resolution.** `.lt-world` is 12 % larger than the
+  viewport, and the capture used to be painted into that oversized box — a 1280 px capture
+  stretched over 1562 px before anything moved, which is what made it look zoomed in. `.lt-sky`
+  is now sized to `100 % / 1.24` and centred, so the capture is drawn at exactly the size it was
+  taken. It is also captured at `devicePixelRatio` (capped at 3) — canvas, SVG rasteriser and
+  JPEG quality 0.92 — so on a 2× display the desktop underneath the storm is not a half-res
+  image. And `filter: brightness(.88)` is gone: it ran the whole capture through a second
+  resample pass and darkened it by another 12 % on top of two gradient overlays; a plain 6–20 %
+  tint replaces it, and the vignette was lightened from 38 % to 22 %. Measured at DPR 2 in
+  Chromium: `.lt-sky` is 1280 × 800, the same rect the capture came from.
+- **No `mix-blend-mode` on the flash.** `screen` over a full-screen backdrop forces the whole
+  viewport to be re-blended for every frame of the flash; the veil alone reads the same now that
+  the capture is shown at full brightness.
 - **Bubbles never shake.** They are siblings of `.lt-world`, not children, with
   `backdrop-filter` glass: a 268 px control bubble (motion blur, shake, flash, thunder, test
   strike, **End event**) and a 76 px round strike bubble. Both drag by pointer capture, clamp
@@ -921,3 +947,64 @@ reasons, all fixed:
 Verified in Chromium against a Pages-style `/windows7/` server: load with build A (`w7-shell-A`),
 redeploy as build B, reload — the active worker is B, the caches are `w7-shell-B`/`w7-runtime-B`,
 build A's caches are gone and the page is running B's chunks.
+
+## Start menu: no animation
+
+The Start menu used to fade and slide in (`translateY(22px) scale(.985)` → `scale(1)` over
+200 ms) with a 140 ms fade on the search-results pane. It is a 424 × 540 panel with
+`backdrop-filter: blur(12px)`, a 28 px shadow and a 400-odd-item tree inside it: every frame of
+that transition re-rasterised all of it. It is now simply there and simply gone — `transition:
+none`, no transform offset, and the results pane swaps with `animation: none`. Measured opening
+Start in Chromium: **worst frame 17 ms, zero frames over 32 ms**.
+
+That does not remove the *option*: Control Panel → System → Advanced → Performance →
+"Animate controls and elements inside windows" (`aero.taskbarAnim`) still governs the rest of
+the panels, and the Start menu is the one panel that stays instant either way, because it is
+the one whose animation was measurably expensive.
+
+## Minimize / maximize lag (fixed)
+
+Reported as lag on minimizing and maximizing windows. Measured in Chromium 158 at 1280×800,
+three flights per run: **100–300 ms frames** (a 250 ms animation running at ~8 fps). A/B runs
+identified the cost, in order:
+
+1. **the Aero shadow** — six stacked layers including a 44 px blur. A blurred shadow costs a
+   re-raster *per scale factor*, so restoring from maximised (1280 → 720 px, a 0.56 × scale)
+   was recomputing a 44 px blur every frame. That flight was 110–300 ms; with a single cheap
+   shadow it is 62–78 ms.
+2. **the frame's own contents** — the client tree, `backdrop-filter` glass and the two gradient
+   overlays were being scaled live. `content-visibility: hidden` skips their layout and paint.
+3. **a transform transition fighting the Web Animation** over the same property.
+
+The fix is a *frozen frame* during the flight (`.win-frozen`, in `Window.tsx` and `win7.css`):
+before the layout change the client gets `content-visibility: hidden` (its flex-basis keeps the
+frame's size), the title text and caption icons are hidden, and the caption bar and its buttons
+are repainted from CSS (`.w-btns .cmin`, `.w-btns::after`) so the box still reads as that
+window. The six-layer `.win.active` shadow is replaced by one cheap shadow — `!important`,
+because it is more specific — and the gradient overlays are skipped. `.win.changing` drops its
+transform transition so only the Web Animation drives the flight, and the freeze lifts one
+frame *after* the animation finishes, not inside its last frame.
+
+Result, same test: **maximize worst ~45–55 ms with 1–2 frames over 32 ms, restore worst ~65 ms
+with 1** (down from 100–300 ms and 5–11), and the duration and linear curve are unchanged
+(DWM's 250 ms).
+
+## Task Manager: End Process really ends it
+
+Ending a system process used to be refused with "Unable to Terminate Process — Access is
+denied" unless the process happened to own a window. That was a dead end, not a rule. Now
+every row in Processes can be ended, and what happens is what Windows does:
+
+| process | ending it |
+|---|---|
+| `System`, `smss.exe`, `csrss.exe`, `wininit.exe`, `services.exe`, `lsass.exe`, `winlogon.exe` | **0x000000F4 CRITICAL_OBJECT_TERMINATION** |
+| `dwm.exe` | **0x0000000A IRQL_NOT_LESS_OR_EQUAL** (the compositor is a display driver's client) |
+| `svchost.exe`, `audiodg.exe` | survivable — Windows restarts the service host |
+| `explorer.exe` | survivable — the shell restarts |
+| an app process | its windows close |
+| `taskmgr.exe` | Task Manager closes itself |
+
+The dialog says which of the two it will be *before* you commit ("will immediately stop the
+machine with a bug check" and why: "the client/server subsystem"), because the point of the
+exercise is to be able to see the mapping. Verified in Chromium: select `csrss.exe` → End
+Process → warning → End process → the 0x000000F4 stop screen, with the real crash-dump text.

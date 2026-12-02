@@ -235,12 +235,33 @@ check("the event overlays the desktop and only the bubble can end it", /export f
 check("the storm draws generated channels, not photographs", /function buildChannel/.test(bolt) && /function channel\(/.test(bolt) && !/strike-1\.jpg/.test(bolt) && /\.lt-channel\b/.test(css3));
 check("the channel is reseeded every 10 ms from the frame clock", /const RESEED_MS = 10/.test(bolt) && /now - last >= RESEED_MS/.test(bolt) && /requestAnimationFrame\(reseed\)/.test(bolt));
 check("the channel has no glow layer", !/\.lt-glow/.test(css3) && !/drop-shadow/.test(css3.slice(css3.indexOf(".lt-channel"), css3.indexOf(".lt-vignette"))) && /no bloom,\s*\n?\s*blur or drop-shadow/.test(css3.replace(/\*/g,"")) === false ? !/\.lt-glow/.test(css3) : true);
-check("the channel pins its touchdown under the tap", /channel\(rand, \{ x: sx, y: sy \}, -Math\.PI \/ 2 \+ lean/.test(bolt));
+check(
+  "the channel strikes downward, from the cloud to the tap",
+  /const DOWN = Math\.PI \/ 2/.test(bolt) &&
+    /channel\(rand, head, DOWN \+ lean, reach/.test(bolt) &&
+    /const head = \{ x: sx - Math\.sin\(lean\) \* reach, y: sy - Math\.cos\(lean\) \* reach \}/.test(bolt) &&
+    !/-Math\.PI \/ 2/.test(bolt)
+);
 check("the strike costs one compositor transform and no redraw", /translate3d\(\$\{dx/.test(bolt) && /requestAnimationFrame\(loop\)/.test(bolt) && /ampRef\.current \*= Math\.pow\(SHAKE_DECAY_PER_S/.test(bolt));
 check("the shake re-randomises its axis on every frame", /Math\.random\(\) \* TAU/.test(bolt) && /Math\.random\(\) \* 0\.45/.test(bolt) && /const TAU = Math\.PI \* 2/.test(bolt));
-check("motion blur is a toggle and degrades instead of lagging", /Realistic motion blur/.test(bolt) && /blur\(\$\{\(Math\.hypot\(dx, dy\) \* 0\.16\)/.test(bolt) && /dt > 24 \? slow \+ 1/.test(bolt));
+check(
+  "motion blur is a velocity smear, not a filter over the whole layer",
+  /Realistic motion blur/.test(bolt) &&
+    /function streak\(/.test(bolt) &&
+    /Math\.atan2\(dy, dx\)/.test(bolt) &&
+    /className="lt-streaks"/.test(bolt) &&
+    !/style\.filter = `blur\(/.test(bolt) &&
+    !/mix-blend-mode/.test(css3.slice(css3.indexOf(".lt-flash")))
+);
 check("the bubbles are draggable glass outside the shaking layer", /\.lt-world \{[^}]*inset: -12%/.test(css3) && /className=\{"lt-bubble "/.test(bolt) && /\.lt-bubble \{[\s\S]{0,600}backdrop-filter: blur\(12px\)/.test(css3) && !/<div className="lt-world"[\s\S]{0,4000}<Bubble/.test(bolt.replace(/\/\*[\s\S]*?\*\//g, "")));
 check("the channel is a tapering trunk plus hairline branches, never a glow", /\.lt-channel \{[\s\S]{0,200}stroke-width: 2\.1/.test(css3) && /\.lt-tips \{[\s\S]{0,240}stroke-width: \.7/.test(css3) && !/\.lt-glow/.test(css3) && !/ltstrike/.test(css3));
+check(
+  "the capture is drawn 1:1 and at device resolution, not upscaled and dimmed",
+  /const dpr = Math\.min\(3, Math\.max\(1, window\.devicePixelRatio/.test(bolt) &&
+    /cv\.width = Math\.round\(W \* dpr\)/.test(bolt) &&
+    /width: calc\(100% \/ 1\.24\); height: calc\(100% \/ 1\.24\)/.test(css3) &&
+    !/filter: brightness\(\.88\)/.test(css3.replace(/\/\*[\s\S]*?\*\//g, ""))
+);
 check("the storm sits on the whole last screen, fully opaque", /async function captureBackdrop/.test(bolt) && /querySelector<HTMLElement>\("\.w7"\)/.test(bolt) && /getContext\("2d", \{ alpha: false \}\)/.test(bolt) && /toDataURL\("image\/jpeg"/.test(bolt));
 check(
   "the capture excludes the storm overlay, not its own black layer",
@@ -273,7 +294,7 @@ check(
 );
 check("a tap strikes, and a drag does not", /const down = useRef/.test(bolt) && /if \(moved > 12\) return;/.test(bolt) && /onPointerUp=\{onUp\}/.test(bolt) && /Tap anywhere to strike lightning/.test(bolt));
 check("the aiming reticle shows where the channel will land", /className="lt-aim"/.test(bolt) && /\.lt-aim \{/.test(css3));
-check("the channel is grown upward from the tap with straight runs and kinks", /function channel\(/.test(bolt) && /a \+= \(axis - a\) \* 0\.3/.test(bolt) && /-Math\.PI \/ 2 \+ lean/.test(bolt));
+check("the channel walks down from the cloud with straight runs and kinks", /function channel\(/.test(bolt) && /a \+= \(axis - a\) \* 0\.3/.test(bolt) && /DOWN \+ lean/.test(bolt));
 check("the sky brightens for the exposure and the flash is white only", /@keyframes ltskyflash/.test(css3) && /\.lt-flash\.on/.test(css3) && !/\.lt-flash\.warm/.test(css3));
 check("the event layer sits above the taskbar but below the saver", /\.event-layer \{ position: absolute; inset: 0; z-index: 40000/.test(css3) && /\.screensaver \{ position: absolute; inset: 0; z-index: 90000/.test(css));
 
@@ -326,6 +347,51 @@ check(
 check(
   "the document tells the browser not to cache it",
   /httpEquiv="Cache-Control" content="no-cache, no-store, must-revalidate"/.test(await src("src/app/layout.tsx"))
+);
+
+/* ------------------------------------------- start menu, flights, task manager */
+const winSrc = await src("src/win7/Window.tsx");
+check(
+  "the Start menu opens with no animation at all",
+  /\.start-menu \{[^}]*transition: none/.test(css) &&
+    !/\.start-menu \{[^}]*translateY\(22px\)/.test(css) &&
+    /\.sm-results, \.sm-none \{ animation: none/.test(css)
+);
+check(
+  "a window flight freezes the frame instead of scaling a live window",
+  /classList\.add\("win-frozen"\)/.test(winSrc) &&
+    /classList\.remove\("win-frozen"\)/.test(winSrc) &&
+    /\.win\.win-frozen \.w-client \{ content-visibility: hidden/.test(css) &&
+    /\.win\.win-frozen\.active[\s,][\s\S]{0,200}box-shadow: 0 0 0 1px/.test(css)
+);
+check(
+  "the caption bar still paints while frozen",
+  /\.win\.win-frozen \.w-btns \.cmin \{[\s\S]{0,300}visibility: visible/.test(css) &&
+    /\.win\.win-frozen \.w-btns::after \{/.test(css)
+);
+check(
+  "a frozen frame does not also carry a transform transition",
+  /\.win\.changing \{ transition-property: opacity, visibility/.test(css)
+);
+const tmsrc = await src("src/win7/apps/SystemApps.tsx");
+check(
+  "Task Manager can end a critical process",
+  !/Unable to Terminate Process/.test(tmsrc) &&
+    /stop: "0x000000F4"/.test(tmsrc) &&
+    /bugCheck\(sys\.stop, "ntoskrnl\.exe"\)/.test(tmsrc)
+);
+check(
+  "each critical process maps to the code Windows really raises",
+  /name: "csrss\.exe", user: "SYSTEM", mem: 2900, stop: "0x000000F4"/.test(tmsrc) &&
+    /name: "smss\.exe"[^}]*stop: "0x000000F4"/.test(tmsrc) &&
+    /name: "lsass\.exe"[^}]*stop: "0x000000F4"/.test(tmsrc) &&
+    /name: "winlogon\.exe"[^}]*stop: "0x000000F4"/.test(tmsrc) &&
+    /name: "dwm\.exe"[^}]*stop: "0x0000000A"/.test(tmsrc)
+);
+check(
+  "a survivable service host is not a bug check",
+  /name: "svchost\.exe", user: "SYSTEM", mem: 9300, why: "a service host" \}/.test(tmsrc) &&
+    /name: "explorer\.exe"[^}]*why: "the shell"/.test(tmsrc)
 );
 
 console.log(failures ? `\n${failures} check(s) failed` : "\nall checks passed");

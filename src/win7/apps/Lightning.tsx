@@ -79,6 +79,7 @@ function rng(seed: number) {
 type Pt = { x: number; y: number };
 type Path = { pts: Pt[]; w: number };
 
+/** A drawn run: its vertices and the weight band it is drawn at. */
 type Seg = { pts: Pt[]; w: number };
 
 /**
@@ -100,7 +101,7 @@ function channel(
   step: number,
   kink: number,
   out: Seg[],
-  w: number
+  w: number,
 ) {
   const pts: Pt[] = [{ ...from }];
   let a = heading;
@@ -139,31 +140,57 @@ function channel(
 }
 
 /**
- * A whole strike: the trunk grown upward from the tap, its branches, a sibling
- * stroke and — sometimes — a far-field channel, which is the composition of a
- * real flash.
+ * A whole strike. Lightning goes **down**: the leader is initiated at the cloud
+ * base and propagates toward the ground, so every channel here is drawn from a
+ * point above the horizon downward, and the point it lands on is the tap. The
+ * trunk starts at the cloud and ends at the ground; the taper runs the same way
+ * — widest at the cloud, a hair at the touchdown.
+ *
+ * (It used to be grown upward *from* the tap, which drew exactly the same
+ * geometry backwards. The tell was the tip: a real strike has its fine,
+ * branching end in the cloud and its sharp terminal at the ground, and an
+ * upward walk puts them the wrong way round.)
  */
 function buildChannel(seed: number, w: number, h: number, sx: number, sy: number): Seg[] {
   const rand = rng(seed);
   const out: Seg[] = [];
-  const reach = Math.max(h * 0.45, Math.min(h * 0.8, sy + h * 0.12));
+  /* the cloud end sits above the landing point, never below it; `reach` is the
+     full length of the channel from cloud base to ground */
+  const reach = Math.max(h * 0.5, Math.min(h * 1.05, sy + h * 0.2));
   const step = Math.max(14, h * 0.028);
+  /* looking down: +90° is straight down the screen */
+  const DOWN = Math.PI / 2;
 
-  /* the trunk, from the ground up into the cloud */
+  /* the trunk: from the cloud base down to the tap */
   const lean = (rand() - 0.5) * 0.5;
-  channel(rand, { x: sx, y: sy }, -Math.PI / 2 + lean, reach, step, 0.14, out, 1.3);
+  const head = { x: sx - Math.sin(lean) * reach, y: sy - Math.cos(lean) * reach };
+  channel(rand, head, DOWN + lean, reach, step, 0.14, out, 1.3);
 
-  /* a sibling stroke in the same flash, a little to one side */
+  /* a sibling leader in the same flash, a little to one side, its own cloud
+     end and its own ground contact */
   if (rand() < 0.7) {
     const side = rand() < 0.5 ? -1 : 1;
     const off = w * (0.05 + rand() * 0.13);
-    channel(rand, { x: sx + side * off, y: sy - rand() * h * 0.14 }, -Math.PI / 2 + (rand() - 0.5) * 0.7, reach * 0.7, step, 0.15, out, 0.62);
+    const len = reach * 0.7;
+    const lean2 = (rand() - 0.5) * 0.7;
+    const groundX = sx + side * off;
+    const groundY = sy + rand() * h * 0.06;
+    const head2 = { x: groundX - Math.sin(lean2) * len, y: groundY - Math.cos(lean2) * len };
+    channel(rand, head2, DOWN + lean2, len, step, 0.15, out, 0.62);
   }
-  /* a far-field channel in the same flash */
+  /* a far-field leader, further away and higher up — it never reaches ground */
   if (rand() < 0.38) {
     const side = rand() < 0.5 ? -1 : 1;
     const off = w * (0.22 + rand() * 0.3);
-    channel(rand, { x: sx + side * off, y: sy - h * (0.1 + rand() * 0.3) }, -Math.PI / 2 + (rand() - 0.5) * 0.9, reach * 0.5, step * 1.1, 0.17, out, 0.42);
+    const len = reach * 0.5;
+    const lean3 = (rand() - 0.5) * 0.9;
+    /* keep the whole run inside the screen: the cloud end must not start off
+       the top or the side, or the channel reads as a cut line */
+    const spanX = Math.abs(Math.sin(lean3)) * len;
+    const groundX = Math.min(w * 0.94 - spanX - (side < 0 ? 0 : 0), Math.max(w * 0.06 + spanX, sx + side * off));
+    const groundY = Math.min(h * 0.92, Math.max(len * 1.04, sy - h * (0.1 + rand() * 0.3)));
+    const head3 = { x: groundX - Math.sin(lean3) * len, y: groundY - Math.cos(lean3) * len };
+    channel(rand, head3, DOWN + lean3, len, step * 1.1, 0.17, out, 0.42);
   }
   return out;
 }
@@ -181,11 +208,10 @@ function toPath(paths: Seg[]): { body: string; core: string; tips: string } {
   for (const p of paths) {
     const target = p.w >= 0.95 ? body : tips;
     let d = "";
-    let started = false;
     for (let i = 0; i < p.pts.length; i++) {
       const q = p.pts[i];
-      d += (started ? "L" : "M") + q.x.toFixed(1) + " " + q.y.toFixed(1);
-      started = true;
+      if (i === 0) d += "M" + q.x.toFixed(1) + " " + q.y.toFixed(1);
+      else d += "L" + q.x.toFixed(1) + " " + q.y.toFixed(1);
     }
     target.push(d);
   }
@@ -234,6 +260,55 @@ const SHAKE_MS = 1890;
  */
 const SHAKE_DECAY_PER_S = Math.pow(0.005, 1000 / SHAKE_MS);
 
+/**
+ * Motion blur, as a velocity smear rather than a Gaussian.
+ *
+ * The old implementation was `filter: blur(Npx)` on the whole storm layer. That
+ * is a real blur filter applied to a 1.2 × viewport every frame: it costs a
+ * full-size offscreen raster plus a convolution whose radius changes with the
+ * shake, so it re-rasterises continuously and it swallows the whole frame
+ * budget. It also blurred *everything*, including the captured desktop, which
+ * read as the image going soft rather than as motion.
+ *
+ * A camera blur is directional: it smears along the axis of travel, proportional
+ * to speed, and it affects what is moving. So this draws the streak the way a
+ * compositor can do it for free — the moving layer keeps translating, and a
+ * small number of edge slivers (`.lt-streak`) are stretched along the direction
+ * of travel and faded out. Every one is a `transform` + `opacity`, no filter and
+ * no full-screen pass, and because the slivers live outside `.lt-world` they are
+ * not themselves blurred or shaken.
+ */
+const STREAKS = 4;
+
+/** Point the streak slivers along (dx, dy) and size them by speed. */
+function streak(streaks: HTMLDivElement | null, dx: number, dy: number) {
+  if (!streaks) return;
+  const len = Math.hypot(dx, dy);
+  if (len < 1.2) return;
+  const ang = (Math.atan2(dy, dx) * 180) / Math.PI;
+  /* the faster the frame, the longer and more opaque the smear — this is the
+     shutter being open for the duration of one frame */
+  const stretch = Math.min(1.75, 1 + len / 46);
+  const kids = streaks.children;
+  for (let i = 0; i < kids.length; i++) {
+    const el = kids[i] as HTMLElement;
+    const k = 1 - i * 0.2;
+    el.style.transform = `rotate(${ang}deg) scaleX(${(stretch * k).toFixed(2)})`;
+    /* faint: a smear is a hint of travel, not a light beam across the picture */
+    el.style.opacity = String(Math.min(0.2, 0.03 + len / 420) * k);
+  }
+}
+
+/** Undo the smear entirely (the toggle, and the end of a shake). */
+function clearBlur(world: HTMLElement) {
+  world.style.filter = "none";
+  const streaks = world.parentElement?.querySelector<HTMLDivElement>(".lt-streaks");
+  if (streaks) for (const el of Array.from(streaks.children)) (el as HTMLElement).style.opacity = "0";
+}
+
+/** The streak container, rendered once, outside the shaking layer. */
+const MOTION = Array.from({ length: STREAKS }, (_, i) => i);
+
 const SETTINGS_KEY = "win7.lightning";
 const BACKDROP_KEY = "win7.lightning.backdrop";
 
@@ -260,14 +335,21 @@ async function captureBackdrop(): Promise<string | null> {
   try {
     const W = window.innerWidth;
     const H = window.innerHeight;
+    /* Capture at the *device* resolution, not the CSS resolution. On a 2× panel
+       a 1280×800 capture was being stretched over 2560×1600 device pixels, so
+       the desktop underneath the storm was half-resolution — visibly soft. The
+       canvas is now DPR-sized and the CSS box is scaled to match (the sky is
+       sized to the viewport in CSS px, so the image is 1:1 on screen). */
+    const dpr = Math.min(3, Math.max(1, window.devicePixelRatio || 1));
     /* the canvas is opaque: `alpha: false` means every pixel written is fully
        covered, and anything the passes below miss is still a solid colour rather
        than the page showing through */
     const cv = document.createElement("canvas");
-    cv.width = W;
-    cv.height = H;
+    cv.width = Math.round(W * dpr);
+    cv.height = Math.round(H * dpr);
     const g = cv.getContext("2d", { alpha: false });
     if (!g) return null;
+    g.scale(dpr, dpr);
     g.fillStyle = "#12243f";
     g.fillRect(0, 0, W, H);
 
@@ -310,7 +392,7 @@ async function captureBackdrop(): Promise<string | null> {
         overlay.forEach((el) => { el.style.display = "none"; });
         const restoreIcons = await inlineImages(shellEl);
         try {
-          const shot = await rasterise(shellEl);
+          const shot = await rasterise(shellEl, dpr);
           if (shot) g.drawImage(shot, 0, 0, W, H);
         } finally {
           restoreIcons();
@@ -323,7 +405,7 @@ async function captureBackdrop(): Promise<string | null> {
       if (!el) continue;
       if (el.closest(".event-layer")) continue;
       try {
-        const shot = await rasterise(el);
+        const shot = await rasterise(el, dpr);
         if (shot) {
           const r = el.getBoundingClientRect();
           g.drawImage(shot, r.left, r.top, r.width, r.height);
@@ -332,7 +414,7 @@ async function captureBackdrop(): Promise<string | null> {
     }
 
     /* JPEG has no alpha channel at all, so the result is always fully opaque */
-    return cv.toDataURL("image/jpeg", 0.86);
+    return cv.toDataURL("image/jpeg", 0.92);
   } catch {
     return null;
   }
@@ -379,15 +461,25 @@ async function inlineImages(el: HTMLElement): Promise<() => void> {
   return () => restore.forEach(({ img, src }) => img.setAttribute("src", src));
 }
 
-/** Rasterise one element by serialising it into an SVG foreignObject. */
-async function rasterise(el: HTMLElement): Promise<HTMLImageElement | null> {
+/**
+ * Rasterise one element by serialising it into an SVG foreignObject.
+ *
+ * `dpr` renders the SVG at device resolution: the bitmap is then drawn into a
+ * DPR-scaled canvas 1:1, so text and icons in the capture are as sharp as they
+ * are on screen instead of being a CSS-pixel bitmap stretched over two device
+ * pixels.
+ */
+async function rasterise(el: HTMLElement, dpr = 1): Promise<HTMLImageElement | null> {
   const r = el.getBoundingClientRect();
   if (r.width < 1 || r.height < 1) return null;
   const clone = el.cloneNode(true) as HTMLElement;
   inlineStyles(el, clone);
   const html = new XMLSerializer().serializeToString(clone);
+  /* The SVG's intrinsic size is the device-pixel size, with a viewBox in CSS
+     pixels: the serialised DOM lays out in CSS px and the bitmap comes out at
+     DPR resolution. */
   const svg =
-    `<svg xmlns="http://www.w3.org/2000/svg" width="${r.width}" height="${r.height}">` +
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${Math.round(r.width * dpr)}" height="${Math.round(r.height * dpr)}" viewBox="0 0 ${r.width} ${r.height}">` +
     `<foreignObject width="100%" height="100%">` +
     `<div xmlns="http://www.w3.org/1999/xhtml" style="width:${r.width}px;height:${r.height}px">${html}</div>` +
     `</foreignObject></svg>`;
@@ -542,8 +634,10 @@ export function LightningTapTap({ win }: { win: Win }) {
   const blurRef = useRef(blur && !autoOff);
   useEffect(() => {
     blurRef.current = blur && !autoOff;
-    if (shakeRef.current && !blurRef.current) shakeRef.current.style.filter = "none";
+    const el = shakeRef.current;
+    if (el && !blurRef.current) clearBlur(el);
   }, [blur, autoOff]);
+  const motionRef = useRef<HTMLDivElement>(null);
   const ampRef = useRef(0);
   const kickRef = useRef<() => void>(() => {});
   const shakeAmt = useRef(shake);
@@ -566,6 +660,13 @@ export function LightningTapTap({ win }: { win: Win }) {
       if (last) {
         dt = t - last;
         slow = dt > 24 ? slow + 1 : Math.max(0, slow - 1);
+        /* `filter: blur()` on this layer was the single most expensive thing in
+           the storm: it forces the whole 1.2 × viewport (the captured desktop
+           underneath included) through a second blur pass every frame, and a
+           changing blur radius re-rasterises it each time. It is also the
+           reason the shake felt laggy rather than violent. The blur is now the
+           motion streak below — a handful of compositor transforms — so this
+           guard no longer needs to be able to switch it off. */
         if (slow > 6 && blurRef.current) { blurRef.current = false; slow = 0; setAutoOff(true); }
       }
       last = t;
@@ -576,14 +677,14 @@ export function LightningTapTap({ win }: { win: Win }) {
         const dx = Math.cos(a) * mag;
         const dy = Math.sin(a) * mag * 0.7;
         el.style.transform = `translate3d(${dx.toFixed(2)}px,${dy.toFixed(2)}px,0)`;
-        if (blurRef.current) el.style.filter = `blur(${(Math.hypot(dx, dy) * 0.16).toFixed(2)}px)`;
+        if (blurRef.current) streak(motionRef.current, dx, dy);
         /* time-based, not frame-based: the same envelope over SHAKE_MS whatever
            the refresh rate. dt is clamped at 64 ms so a resumed tab cannot
            collapse the whole envelope into a single frame. */
         ampRef.current *= Math.pow(SHAKE_DECAY_PER_S, Math.min(dt, 64) / 1000);
       } else if (ampRef.current !== 0) {
         el.style.transform = "translate3d(0,0,0)";
-        el.style.filter = "none";
+        clearBlur(el);
         ampRef.current = 0;
       }
       raf = requestAnimationFrame(loop);
@@ -651,6 +752,12 @@ export function LightningTapTap({ win }: { win: Win }) {
           )}
         </svg>
         <div className="lt-vignette" />
+      </div>
+
+      {/* the motion smear: directional streaks outside the shaking layer, so
+          they are not shaken or blurred themselves (see `streak`) */}
+      <div className="lt-streaks" ref={motionRef} aria-hidden>
+        {MOTION.map((i) => <i key={i} />)}
       </div>
 
       <div className={"lt-flash" + (active ? " on" : "")} key={"f" + flash + count} style={{ opacity: flash * 0.5 }} />
