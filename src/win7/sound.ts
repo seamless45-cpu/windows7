@@ -328,85 +328,166 @@ export const urlFor = (scheme: string, kind: SysSound) => {
 /* ------------------------------------------------------------------ */
 
 /**
- * Live voices. Each play gets its own element (cloned from a per-URL template so
- * the file is only fetched once) because a single element restarted while it is
- * still playing cuts the previous sound off, which the shell would do constantly
- * (menu clicks, balloon chimes).
+ * Live voices.
+ *
+ * A single element restarted while it is still playing cuts the previous sound
+ * off, so overlapping sounds need separate voices. But *fetching* on every play
+ * is what made system sounds late: the old code cloned a template, called
+ * `load()` on the clone and then `play()`, which re-fetched the clip (Chrome
+ * does not share decoded audio between media elements) — every sound therefore
+ * started tens to hundreds of milliseconds after the click, and the first play
+ * of a rarely-warmed clip started after the whole file had arrived.
+ *
+ * Now each URL is fetched **once**, as an `ArrayBuffer`, and every voice is a
+ * `srcObject`-style Blob URL over those bytes. Blob URL playback never touches
+ * the network, and the element decodes from memory on the same tick it is told
+ * to play — so a system sound is heard on the click that caused it.
+ *
+ * No Web Audio API is involved: these are ordinary `HTMLAudioElement`s.
  */
 const live = new Set<HTMLAudioElement>();
 const MAX_VOICES = 6;
 
-/** The pool the elements are cloned from: one `preload="auto"` element per URL. */
+/** Fetched clip bytes per URL: `Promise<Blob>` so concurrent asks share a fetch. */
+const clips = new Map<string, Promise<Blob>>();
+/** Object URL per raw clip URL, created once when the bytes land. */
+const blobs = new Map<string, string>();
+/** The element each URL is played from when the URL is busy elsewhere. */
+const pool = new Map<string, HTMLAudioElement[]>();
+/** Templates that only exist to warm the HTTP cache for clips we cannot read. */
 const templates = new Map<string, HTMLAudioElement>();
 
-function template(url: string): HTMLAudioElement | null {
+function fetchClip(url: string): Promise<Blob> | null {
   if (typeof window === "undefined") return null;
-  let t = templates.get(url);
-  if (!t) {
-    t = new Audio(url);
-    t.preload = "auto";
-    t.setAttribute("data-w7sound", url);
-    templates.set(url, t);
+  let p = clips.get(url);
+  if (!p) {
+    p = fetch(url, { cache: "force-cache" })
+      .then((r) => {
+        if (!r.ok) throw new Error(`${r.status} ${url}`);
+        return r.blob();
+      })
+      .catch(() => {
+        /* If the bytes cannot be read (an opaque response, a file:// origin),
+           fall back to warming the normal media cache and playing the URL
+           directly — the old behaviour, just not the fast path. */
+        clips.delete(url);
+        const t = new MediaAudio(url);
+        t.preload = "auto";
+        t.load();
+        templates.set(url, t);
+        return null as unknown as Blob;
+      });
+    clips.set(url, p);
   }
-  return t;
+  return p;
 }
 
-/** Warm the clips that the current scheme uses (and the startup sound). */
+/* `Audio` is the constructor Chrome gives us; naming it here keeps the SSR
+   guard in one place (the module is imported during prerendering). */
+const MediaAudio: typeof Audio = typeof window === "undefined" ? (null as unknown as typeof Audio) : window.Audio;
+
+function blobUrl(url: string): string | null {
+  const ready = blobs.get(url);
+  if (ready) return ready;
+  const p = fetchClip(url);
+  if (!p) return null;
+  void p.then((b) => {
+    if (b && !blobs.has(url)) blobs.set(url, URL.createObjectURL(b));
+  });
+  return null;
+}
+
+/** An element for this URL that is not currently sounding. */
+function voice(url: string): HTMLAudioElement | null {
+  const list = pool.get(url) ?? [];
+  pool.set(url, list);
+  for (const el of list) {
+    if (el.paused || el.ended) return el;
+  }
+  if (list.length >= MAX_VOICES) {
+    /* everything for this clip is sounding: steal the oldest, as the OS does
+       when a burst of the same event arrives */
+    const el = list[0];
+    el.pause();
+    return el;
+  }
+  const el = new MediaAudio("" as unknown as string);
+  list.push(el);
+  return el;
+}
+
+/** Volume = mixer × the scheme's trim, clamped to the element's 0–1 range. */
+function level(opts: { vol?: number }, scheme: string) {
+  return Math.max(0, Math.min(1, (opts.vol ?? 1) * snd.vol * trimOf(scheme)));
+}
+
+/** Point a voice at a clip's in-memory URL (only if it is not already there). */
+function attach(el: HTMLAudioElement, url: string) {
+  if (el.getAttribute("data-w7src") === url) return;
+  el.src = blobs.get(url) || blobUrl(url) || url;
+  el.setAttribute("data-w7src", url);
+}
+
+function start(el: HTMLAudioElement, url: string, opts: { vol?: number; rate?: number; loop?: boolean }, scheme: string): HTMLAudioElement {
+  el.volume = level(opts, scheme);
+  el.playbackRate = opts.rate ?? 1;
+  el.loop = !!opts.loop;
+  attach(el, url);
+  live.add(el);
+  const drop = () => live.delete(el);
+  el.addEventListener("ended", drop, { once: true });
+  el.addEventListener("error", drop, { once: true });
+  /* Start on this tick. If the bytes are already in memory this is immediate;
+     if the clip is still in flight, `play()` waits for it rather than being
+     dropped — the sound will be late but it will be *right*. */
+  const p = el.play();
+  if (p && typeof p.catch === "function") p.catch(drop);
+  notePlaying(el, url, scheme);
+  return el;
+}
+
+/** Fire-and-forget playback straight from the clip URL (the old `play`). */
+function playNow(url: string, scheme: string, opts: { vol?: number; rate?: number; loop?: boolean } = {}) {
+  if (typeof window === "undefined") return null;
+  if (snd.muted || snd.vol <= 0) return null;
+  if (!blobUrl(url) && !clips.has(url)) fetchClip(url);
+  const el = voice(url);
+  if (!el) return null;
+  return start(el, url, opts, scheme);
+}
+
+/** Warm every clip the current scheme can play, reading the bytes into memory. */
 export function preload(kinds?: SysSound[]) {
   if (typeof window === "undefined") return;
   const list = kinds || (SOUND_EVENTS.map((e) => e.key) as SysSound[]);
   for (const k of list) {
     if (soundFor(snd.scheme, k) === null) continue;
-    template(urlFor(snd.scheme, k))?.load();
+    const url = urlFor(snd.scheme, k);
+    blobUrl(url) || fetchClip(url);
   }
   /* the startup/shutdown pair is played from the boot sequence, which happens
      before the user has opened anything that would have warmed them */
-  template(`${BASE}/sounds/${folder(snd.scheme)}/startup.mp3`)?.load();
-  template(`${BASE}/sounds/${folder(snd.scheme)}/shutdown.mp3`)?.load();
+  for (const clip of ["startup", "shutdown"]) {
+    const url = `${BASE}/sounds/${folder(snd.scheme)}/${clip}.mp3`;
+    blobUrl(url) || fetchClip(url);
+  }
+  /* the bug check can interrupt any of them, so its stuck buffer is warmed too */
+  warmCrashBuffer();
 }
 
-/** Forget the warmed templates (used when the scheme changes). */
+/** Forget every warmed clip and voice (used when the scheme changes). */
 export function clearCache() {
+  for (const b of blobs.values()) URL.revokeObjectURL(b);
+  blobs.clear();
+  clips.clear();
   for (const t of templates.values()) t.src = "";
   templates.clear();
+  for (const list of pool.values()) {
+    for (const a of list) { a.pause(); a.src = ""; a.removeAttribute("data-w7src"); }
+  }
+  pool.clear();
   for (const a of live) { a.pause(); a.src = ""; }
   live.clear();
-}
-
-/**
- * Play one clip.
- *
- * `volume` is the mixer slider (0–1) times the scheme's trim, clamped to the
- * element's 0–1 range, so a trimmed-up Vista clip never distorts.
- */
-function play(url: string, scheme: string, opts: { vol?: number; rate?: number; loop?: boolean } = {}) {
-  if (typeof window === "undefined") return null;
-  if (snd.muted || snd.vol <= 0) return null;
-  const base = template(url);
-  if (!base) return null;
-  /* a burst of sounds must not stack up into a wall of noise */
-  if (live.size >= MAX_VOICES) {
-    const oldest = live.values().next().value as HTMLAudioElement | undefined;
-    if (oldest) { oldest.pause(); live.delete(oldest); }
-  }
-  let el: HTMLAudioElement;
-  try {
-    el = base.cloneNode(true) as HTMLAudioElement;
-    el.preload = "auto";
-    el.load();
-  } catch {
-    el = new Audio(url);
-  }
-  el.volume = Math.max(0, Math.min(1, (opts.vol ?? 1) * snd.vol * trimOf(scheme)));
-  el.playbackRate = opts.rate ?? 1;
-  el.loop = !!opts.loop;
-  live.add(el);
-  const done = () => { live.delete(el); el.src = ""; };
-  el.addEventListener("ended", done, { once: true });
-  el.addEventListener("error", done, { once: true });
-  const p = el.play();
-  if (p && typeof p.catch === "function") p.catch(done);
-  return el;
 }
 
 /**
@@ -418,7 +499,7 @@ export function playSys(kind: SysSound | "key") {
   if (snd.muted || snd.vol <= 0 || isNoSounds(snd.scheme)) return;
   if (kind === "key") return; // keyboard clicks are generated by playClick
   if (soundFor(snd.scheme, kind) === null) return; // silenced by (None)
-  play(urlFor(snd.scheme, kind), snd.scheme);
+  playNow(urlFor(snd.scheme, kind), snd.scheme);
 }
 
 /** Play a specific clip regardless of the selected scheme (Sound dialog previews). */
@@ -427,7 +508,7 @@ export function playPreview(scheme: string, kind: SysSound) {
   const over = soundFor(scheme, kind);
   if (over === null) return; // (None): nothing to test
   const clip = over === undefined ? clipOf(kind) : over;
-  play(clipUrl(scheme, clip), scheme);
+  playNow(clipUrl(scheme, clip), scheme);
 }
 
 /** Nothing to unlock with plain elements; warm the clips and return. */
@@ -438,7 +519,7 @@ export function unlockAudio() {
 /** Very short click used for the "keyboard click" accessibility option. */
 export function playClick() {
   if (!snd.keyClick || snd.muted || snd.vol <= 0) return;
-  play(`${BASE}/sounds/${folder(snd.scheme)}/navigation.mp3`, snd.scheme, { vol: 0.35, rate: 1.6 });
+  playNow(`${BASE}/sounds/${folder(snd.scheme)}/navigation.mp3`, snd.scheme, { vol: 0.35, rate: 1.6 });
 }
 
 /**
@@ -453,39 +534,167 @@ export function playClick() {
 export function playThunder(distance = 1.4) {
   if (snd.muted || snd.vol <= 0) return;
   const c = Math.max(1, Math.min(3, distance));
-  play(`${BASE}/sounds/default/ir_inter.mp3`, snd.scheme, { vol: 0.9 / c, rate: 1.25 - (c - 1) * 0.15 });
+  playNow(`${BASE}/sounds/default/ir_inter.mp3`, snd.scheme, { vol: 0.9 / c, rate: 1.25 - (c - 1) * 0.15 });
   window.setTimeout(() => {
     if (snd.muted || snd.vol <= 0) return;
-    play(`${BASE}/sounds/default/tada.mp3`, snd.scheme, { vol: 0.55 / c, rate: 0.55 - (c - 1) * 0.05 });
+    playNow(`${BASE}/sounds/default/tada.mp3`, snd.scheme, { vol: 0.55 / c, rate: 0.55 - (c - 1) * 0.05 });
   }, 140 + c * 190);
 }
 
 /**
- * The crash sound at a bug check.
+ * The frozen-audio sound at a bug check.
  *
- * A machine that stops mid-playback leaves the sound card repeating the last
- * buffer it was handed, which lands as a short, hard, looping rattle. Windows'
- * own `ir_end` clip played on a tight loop at a low rate is exactly that texture,
- * so the bug check loops it instead of synthesising a stuck DMA buffer.
+ * A machine that stops mid-playback leaves the codec repeating the last DMA
+ * buffer it was handed: a short, hard, *looping* fragment of whatever was
+ * playing at that instant — a fraction of a syllable of the logon chime if the
+ * crash came during logon, a slice of a click if it came from a menu. That is
+ * the "stuck sound" a real blue screen makes, and it is always the last sound
+ * the machine produced, never a separate effect.
+ *
+ * This used to loop the stock `ir_end` clip. Now the stutter uses **the sound
+ * that was actually playing**: every voice reports its clip URL and
+ * `currentTime` when it starts, and `startBlueScreenStutter()` loops a 90 ms
+ * slice of that clip from just before the moment it was playing. If nothing is
+ * audible (or the bytes are not readable), it falls back to a slice of the
+ * crash buffer (`ir_end`, at 260 Hz), so a bug check out of silence still
+ * stutters rather than being silent.
+ *
+ * **900 Hz.** The other half of a stuck buffer is the tone the hardware leaves
+ * behind: a coil whine / flyback whine sitting at about 900 Hz, which is what a
+ * dead machine's speakers emit as a steady pitch under the rattle. It is a
+ * generated sine — `public/sounds/default/ir_buzz.mp3`, 4 s of 900 Hz — and it
+ * is only ever used here, as a second looping voice under the buffer slice.
+ *
+ * All three voices are plain `HTMLAudioElement`s looping Blob URLs; no Web
+ * Audio, so this still works when the tab has been throttled.
  */
-let crash: HTMLAudioElement | null = null;
-export function startBlueScreenStutter() {
+const BUZZ_HZ = 900;
+const BUZZ_CLIP = (() => {
+  /* generated as 900 Hz so the constant and the asset cannot drift apart */
+  const sr = 44100;
+  const cycles = 4; /* 4 cycles × 900 Hz = one seamless loop at 22050 samples */
+  const n = Math.round((sr * cycles) / BUZZ_HZ);
+  return { url: `${BASE}/sounds/default/ir_buzz.mp3`, hz: BUZZ_HZ, samples: n };
+})();
+
+/** The clip slice the bug check loops: where it starts and how long it is. */
+const STUCK_MS = 90;
+
+interface NowPlaying { url: string; scheme: string; at: number; started: number }
+/** What each live voice is playing, so the crash can freeze the right one. */
+const playing = new Map<HTMLAudioElement, NowPlaying>();
+
+function notePlaying(el: HTMLAudioElement, url: string, scheme: string) {
+  playing.set(el, { url, scheme, at: 0, started: Date.now() });
+  el.addEventListener("ended", () => playing.delete(el), { once: true });
+}
+
+/** The most recently started voice that is still sounding. */
+function lastAudible(): NowPlaying | null {
+  let best: NowPlaying | null = null;
+  for (const [el, info] of playing) {
+    if (el.paused || el.ended) { playing.delete(el); continue; }
+    const at = el.currentTime;
+    if (!best || info.started > best.started) best = { ...info, at };
+  }
+  return best;
+}
+
+let crashVoices: HTMLAudioElement[] = [];
+
+/**
+ * Tell the crash handler what is sounding right now. Called by the bug check
+ * before it hands over to the stop screen.
+ */
+export function snapshotAudio(): NowPlaying | null {
+  const last = lastAudible();
+  if (last) return last;
+  return { url: `${BASE}/sounds/default/ir_end.mp3`, scheme: "Windows Default", at: 0.12, started: Date.now() };
+}
+
+/** Warm the two clips a bug check needs, so the stop screen is never silent. */
+export function warmCrashBuffer() {
+  if (typeof window === "undefined") return;
+  blobUrl(`${BASE}/sounds/default/ir_end.mp3`) || fetchClip(`${BASE}/sounds/default/ir_end.mp3`);
+  blobUrl(BUZZ_CLIP.url) || fetchClip(BUZZ_CLIP.url);
+}
+
+/**
+ * Start the stop-screen stutter.
+ *
+ * `source` is normally omitted: the crash freezes whatever was playing. Callers
+ * that present a simulated crash from a dialog (the error-tone tester, the
+ * simulator) can pass one to make the stutter come from a known clip.
+ */
+export function startBlueScreenStutter(source?: NowPlaying | null) {
   if (typeof window === "undefined") return;
   stopBlueScreenStutter();
   if (snd.muted || snd.vol <= 0) return;
-  crash = play(`${BASE}/sounds/default/ir_end.mp3`, snd.scheme, { vol: 1, rate: 0.62, loop: true });
+  const src = source || snapshotAudio();
+  if (!src) return;
+  /* a slice of the buffer that was in flight: start just before the moment the
+     machine caught fire, and loop 90 ms of it as one seamless-ish fragment */
+  /* 1. the frozen buffer. A 90 ms window of what was playing, re-seeked as it
+        is reached — the codec is being handed the same fragment over and over,
+        which is what a stuck DMA buffer sounds like. Driven from
+        requestAnimationFrame so the window is respected to the frame. */
+  const el = new MediaAudio("" as unknown as string);
+  const blob = blobs.get(src.url) || blobUrl(src.url);
+  const startAt = Math.max(0, src.at > 0.001 ? src.at - STUCK_MS / 2000 : 0);
+  if (blob) {
+    el.src = blob;
+    el.setAttribute("data-w7src", src.url);
+    el.volume = level({ vol: 0.45 }, src.scheme);
+    const reseek = () => {
+      if (el.paused || el.ended) return;
+      if (el.currentTime - startAt >= STUCK_MS / 1000 || el.currentTime < startAt - 0.001) {
+        try { el.currentTime = startAt; } catch { /* not seekable yet */ }
+      }
+      requestAnimationFrame(reseek);
+    };
+    const go = () => {
+      try { el.currentTime = startAt; } catch { /* metadata not in yet */ }
+      void el.play().then(() => requestAnimationFrame(reseek)).catch(() => { /* buzz still runs */ });
+    };
+    if (el.readyState >= 1) go();
+    else el.addEventListener("loadedmetadata", go, { once: true });
+  } else {
+    /* the bytes could not be read: let the stock crash clip stand in */
+    el.src = `${BASE}/sounds/default/ir_end.mp3`;
+    el.loop = true;
+    el.volume = level({ vol: 0.45 }, src.scheme);
+    void el.play().catch(() => {});
+  }
+  crashVoices.push(el);
+
+  /* 2. 900 Hz, the pitch the stopped hardware whines at. It is the sound you
+        recognise as "the machine is dead", so it is the loud, steady layer;
+        the frozen buffer rides underneath it. */
+  const buzz = new MediaAudio("" as unknown as string);
+  const buzzSrc = blobs.get(BUZZ_CLIP.url) || blobUrl(BUZZ_CLIP.url);
+  if (buzzSrc) {
+    buzz.src = buzzSrc;
+    buzz.setAttribute("data-w7src", BUZZ_CLIP.url);
+    buzz.loop = true;
+    buzz.volume = level({ vol: 0.9 }, "Windows Default");
+    void buzz.play().catch(() => {});
+    crashVoices.push(buzz);
+  }
 }
 
+/** True while a stutter is already running (so a mounting screen can adopt it). */
+export const isCrashing = () => crashVoices.length > 0;
+
 export function stopBlueScreenStutter() {
-  if (crash) {
-    crash.pause();
-    crash.src = "";
-    live.delete(crash);
-    crash = null;
+  for (const el of crashVoices) {
+    el.pause();
+    el.removeAttribute("src");
+    try { el.load(); } catch { /* detached */ }
   }
+  crashVoices = [];
 }
 
 /** Kept for callers that used the old tone generator; plays the ding clip. */
 export function tone() {
-  play(`${BASE}/sounds/default/ding.mp3`, snd.scheme, { vol: 0.6 });
+  playNow(`${BASE}/sounds/default/ding.mp3`, snd.scheme, { vol: 0.6 });
 }

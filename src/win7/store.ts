@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from "react";
 import { APPS } from "./registry";
 import { seedFs, WALLPAPERS } from "./data";
-import { snd, playSys, SCHEMES, isScheme, clearCache, preload } from "./sound";
+import { snd, playSys, SCHEMES, isScheme, clearCache, preload, startBlueScreenStutter } from "./sound";
 import { bugcheckText, logEvent, EVENT_IDS, type StopCode } from "./kernel";
 
 /* ------------------------------------------------------------------ types */
@@ -1154,6 +1154,11 @@ export function openApp(app: string, props: any = {}, opts: Partial<Win> = {}): 
 export function focusWin(id: string) {
   const w = state.windows.find((q) => q.id === id);
   if (!w || w.closing) return;
+  /* Restoring from the taskbar plays "Restore Up" on Windows 7, and it was the
+     one window transition with no sound at all. It fires *before* the early
+     returns below, so restoring an already-focused window is still silent while
+     bringing a minimized one back is not. */
+  if (w.min && !w.closing) playSys("restore-up");
   if (state.focus === id && !w.min && w.z === zTop && !state.startOpen && !state.flyout) return;
   const modal = state.windows.find((q) => q.modal && q.id !== id && !q.closing);
   if (modal) {
@@ -1171,8 +1176,8 @@ export function focusWin(id: string) {
  * disappearing — the close teardown, the sound, the taskbar button — uses these
  * two numbers, so nothing can drift a frame or two out of step again.
  */
-export const OPEN_MS = 225;
-export const CLOSE_MS = 155;
+export const OPEN_MS = 250;
+export const CLOSE_MS = 166;
 
 export function closeWin(id: string, force = false) {
   const g = guards.get(id);
@@ -1828,6 +1833,12 @@ export function crashParams(stop: string, driver = "ntoskrnl.exe", seed = 0) {
 }
 
 export function bugCheck(stop: string, driver?: string) {
+  /* Freeze the audio *before* the store changes hands: `startBlueScreenStutter`
+     in the stop screen asks the mixer what was audible at this instant and
+     loops a fragment of exactly that clip. Calling it here (rather than from
+     an effect after the component mounts) is what makes the stutter the sound
+     the machine was making when it died, not the sound it makes after dying. */
+  startBlueScreenStutter();
   /* Nothing that reaches the stop screen may be undefined: a caller can hand
      over any code string, and an old save can carry an empty one. Normalise
      first, so the screen always has a code, a title and four parameters. */

@@ -8,7 +8,7 @@ import { bootKernel, BOOT_STAGES, BUGCHECKS, logEvent } from "./kernel";
 import { StopScreen } from "./bsod";
 import { userPic } from "./data";
 import { WALLPAPERS } from "./data";
-import { playSys, startBlueScreenStutter, stopBlueScreenStutter } from "./sound";
+import { playSys, startBlueScreenStutter, stopBlueScreenStutter, isCrashing } from "./sound";
 import { Mystify, Text3D, Bubbles, Ribbons, Photos, BlueScreenSaver } from "./Screensavers";
 import { LightningTapTap } from "./apps/Lightning";
 import { useAutoFocus } from "./softKeyboard";
@@ -192,9 +192,12 @@ export function BlueScreenOfDeath() {
   const [, setPhase] = useState<"collect" | "dump">("collect");
   const [pct, setPct] = useState(0);
   useEffect(() => {
-    // The stop screen keeps whatever the machine was playing looping as a
-    // frozen fragment — the "glitchy steady sound" a real bug check makes.
-    startBlueScreenStutter();
+    // The crash already froze the buffer in `bugCheck()` — before the store
+    // changed hands, so the fragment is from the sound that was playing at the
+    // instant of the stop rather than from whatever the stop screen happened to
+    // start. This only re-arms the loop if the screen was entered another way
+    // (a restored session, a replayed crash), and owns the teardown.
+    if (!isCrashing()) startBlueScreenStutter();
     return () => stopBlueScreenStutter();
   }, []);
   useEffect(() => {

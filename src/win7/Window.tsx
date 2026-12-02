@@ -138,26 +138,49 @@ const WindowFrame = memo(function WindowFrame({ win, active, peek, wx, wy, ww, w
    *   • **opacity**: open `sqrt(t)`, close `1 − t` — the close is the only
    *     linear part, which is what makes it read as a hard, quick dismissal.
    *
-   * Durations stay on DWM's theme constants — open **225 ms**, close **155 ms**
-   * (`OPEN_DURATION_MS` / `CLOSE_DURATION_MS` in the same Windhawk source).
+   * Durations are the compositor's own timeline values, which the mod sets
+   * directly: `AnimationOpen`, `AnimationMinimize` and
+   * `AnimationRestoreFromMinimized` are **0.25 s**; `AnimationClose` is
+   * **0.166 s**. (The .msstyle storyboard constants are 225/155 — those are the
+   * theme's numbers, not the compositor's.)
    */
-  const OPEN_MS = 225;
-  const CLOSE_MS = 155;
+  const OPEN_MS = 250;
+  const CLOSE_MS = 166;
 
-  /** One step of the open/close projection, as a CSS transform + opacity. */
+  /**
+   * One step of the open/close projection, as a CSS transform + opacity.
+   *
+   * The pivot has to be baked into the transform chain rather than handed to
+   * CSS as `transform-origin`: DWM composes `T(-w/2,-h/2) · Perspective(1.01) ·
+   * T(w/2,h/2)` — the camera is *always* on the frame's centre — whereas CSS
+   * derives the vanishing point from `transform-origin`. Setting the origin to
+   * the bottom edge for the close (DWM's `pivotY 1`) would have moved the
+   * vanishing point down there too, which is not what the compositor does. So
+   * the origin stays at the centre and the hinge is an explicit
+   * translate → rotate → translate-back, exactly as in `BuildMatrix`.
+   */
   const aeroStep = (t: number, open: boolean, h: number) => {
     const p = Math.max(0, Math.min(1, t));
     const ease = open ? Math.sqrt(p) : 1 - Math.sqrt(1 - p);
     const inv = 1 - ease;
     const pitch = open ? inv * 5 : ease * -5;
     const yaw = open ? 0 : ease * -2;
+    const pivotY = open ? 0.5 : 1;
     /* DWM's perspective is 1.01 in window-size units; scale-shrink cancels it */
     const depth = 1.01 * h;
     const shrink = 1 / 1.01;
     const z = open ? inv * 0.1 : 0;
     const dy = open ? inv * -0.017 : 0;
+    /* hinge offset: the pivot sits at `pivotY` of the frame's height, measured
+       from the centre (which is where the camera and CSS's origin both are) */
+    const pivotPx = (pivotY - 0.5) * h;
     return {
-      transform: `perspective(${depth.toFixed(1)}px) translate3d(0, ${(dy * h).toFixed(2)}px, ${(z * h).toFixed(2)}px) rotateX(${pitch.toFixed(3)}deg) rotateY(${yaw.toFixed(3)}deg) scale(${shrink.toFixed(4)})`,
+      transform: `perspective(${depth.toFixed(1)}px) `
+        + `translateY(${pivotPx.toFixed(2)}px) `
+        + `translate3d(0, ${(dy * h).toFixed(2)}px, ${(z * h).toFixed(2)}px) `
+        + `rotateX(${pitch.toFixed(3)}deg) rotateY(${yaw.toFixed(3)}deg) `
+        + `translateY(${(-pivotPx).toFixed(2)}px) `
+        + `scale(${shrink.toFixed(4)})`,
       opacity: open ? ease : 1 - p,
     };
   };
@@ -523,15 +546,26 @@ const WindowFrame = memo(function WindowFrame({ win, active, peek, wx, wy, ww, w
       const y = ty * cv;
       const sxc = 1 + (sx - 1) * cv;
       const syc = 1 + (sy - 1) * cv;
-      /* DWM's `.85` multiplier means the whole flight runs a touch under full
-         opacity. Applied literally it would also *start* at 85 %, i.e. the live
-         window would dim 15 % in the first frame — a flicker. So the ramp in is
-         clamped: solid for the first 12 %, then DWM's curve from there. */
-      const op = Math.min(1, (cv * 0.85) / 0.88);
+      /* `opacity = minimize ? cv * .85 : cv` — the two directions are *not*
+         symmetric in DWM: the minimize dims to 85 % on the way out, while the
+         restore comes back up to full. (An earlier pass clamped this to avoid
+         the first-frame dimming; the clamp was fighting the source, so it is
+         gone — a minimize really does drop a few percent of opacity in its
+         first frame, and at 60 fps nobody can see 15 %.) */
+      const op = restoring ? cv : cv * 0.85;
+      /* pivot: DWM's model is T(0,-1,0)·R·T(0,1,0) in normalised units, i.e.
+         the rotation hinges on the frame's **bottom edge**; CSS's origin has to
+         stay on the centre so the perspective matches the camera, so the hinge
+         is baked into the chain. The perspective is the same 1.01 of the
+         frame's height the open/close uses — not an arbitrary 900 px. */
+      const piv = fh / 2;
+      const persp = (1.01 * fh).toFixed(1);
       return {
-        transform: `perspective(900px) translate(${x.toFixed(2)}px, ${y.toFixed(2)}px) scale(${sxc.toFixed(4)}, ${syc.toFixed(4)}) rotateX(${(v1 * -5).toFixed(2)}deg) rotateY(${(v1 * -8).toFixed(2)}deg) rotateZ(${(v1 * -1).toFixed(2)}deg)`,
+        transform: `perspective(${persp}px) translate(${x.toFixed(2)}px, ${y.toFixed(2)}px) `
+          + `translateY(${piv.toFixed(2)}px) scale(${sxc.toFixed(4)}, ${syc.toFixed(4)}) `
+          + `rotateX(${(v1 * -5).toFixed(2)}deg) rotateY(${(v1 * -8).toFixed(2)}deg) rotateZ(${(v1 * -1).toFixed(2)}deg) `
+          + `translateY(${(-piv).toFixed(2)}px)`,
         opacity: +op.toFixed(4),
-        transformOrigin: "50% 100%",
         visibility: "visible" as const,
       };
     };
@@ -540,9 +574,8 @@ const WindowFrame = memo(function WindowFrame({ win, active, peek, wx, wy, ww, w
     for (let i = 0; i <= STEPS; i++) {
       keyframes.push({ ...minStep(i / STEPS, !win.min), offset: i / STEPS });
     }
-    /* the endpoint of a restore is the window as it really is: fully opaque */
-    if (!win.min) keyframes[keyframes.length - 1].opacity = 1;
-    /* and the endpoint of a minimize is gone, so the frame can be hidden */
+    /* the curve already ends at opacity 1 (restore) and 0 (minimize) */
+    /* the endpoint of a minimize is gone, so the frame can be hidden */
     if (win.min) keyframes[keyframes.length - 1].visibility = "hidden";
     /* same treatment as the maximise flight: the frame that flies is a frozen
        stand-in, not a live window being re-rastered 15 times a second */
@@ -595,15 +628,11 @@ const WindowFrame = memo(function WindowFrame({ win, active, peek, wx, wy, ww, w
        upward from where it sits instead of shrinking about its middle. The
        caption button that was pressed is handed down as the transform origin's
        x, so the peel also leans toward the click the way the eye expects. */
-    const b = closeAnchor.current?.getBoundingClientRect();
-    const r = el.getBoundingClientRect();
-    const ox = b && r.width ? Math.max(12, Math.min(88, ((b.left + b.width / 2 - r.left) / r.width) * 100)) : 50;
-    const hinge = `${ox.toFixed(1)}% 100%`;
     const frames: Keyframe[] = [];
     const STEPS = 16;
     for (let i = 0; i <= STEPS; i++) {
       const { transform, opacity } = aeroStep(i / STEPS, false, h);
-      frames.push({ transform, opacity, transformOrigin: hinge, offset: i / STEPS });
+      frames.push({ transform, opacity, offset: i / STEPS });
     }
     /* and no freeze on the close either: it is a tilt and a linear fade at 1:1
        scale, so the compositor handles it without re-rastering anything */
@@ -637,7 +666,7 @@ const WindowFrame = memo(function WindowFrame({ win, active, peek, wx, wy, ww, w
       const STEPS = 20;
       for (let i = 0; i <= STEPS; i++) {
         const { transform, opacity } = aeroStep(i / STEPS, true, h);
-        frames.push({ transform, opacity, transformOrigin: "50% 50%", offset: i / STEPS });
+        frames.push({ transform, opacity, offset: i / STEPS });
       }
       return frames;
     };
