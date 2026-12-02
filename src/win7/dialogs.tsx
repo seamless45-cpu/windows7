@@ -157,7 +157,11 @@ export function Run({ win }: { win: Win }) {
     if (!v.trim()) return;
     lsSet("win7.runhist", [v, ...hist.filter((h) => h !== v)].slice(0, 12));
     closeWin(win.id, true);
-    setTimeout(() => runCommand(v), 30);
+    /* Run launches at once. The 30 ms here was "give the dialog a chance to
+       close first", which the store already handles: a toast (UAC, an error
+       box) opened by `runCommand` stacks above the closing frame regardless,
+       and the close is 155 ms of compositor work either way. */
+    runCommand(v);
   };
   return (
     <div className="dlg run">

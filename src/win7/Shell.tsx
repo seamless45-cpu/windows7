@@ -71,7 +71,10 @@ function useDeepLink() {
     url.searchParams.delete("app");
     url.searchParams.delete("source");
     window.history.replaceState(null, "", url.toString());
-    window.setTimeout(() => openApp(app), 260);
+    /* `?app=` deep links land on the desktop and open straight away. The 260 ms
+       wait here was for the logon sound, which is not a reason to make the
+       program late — the sound is a one-shot and does not care. */
+    openApp(app);
   }, [power]);
 }
 

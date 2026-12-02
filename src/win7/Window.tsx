@@ -115,6 +115,54 @@ const WindowFrame = memo(function WindowFrame({ win, active, peek, wx, wy, ww, w
  * chrome painted by CSS, the same flight is one compositor transform.
  */
   /**
+   * Aero's open / close: a real 3D projection, not a fade.
+   *
+   * Windows does not fade a window in — DWM projects it through a perspective
+   * camera and rotates it flat. The numbers come from reverse-engineered DWM
+   * (xalejandro's `dwm-3d-experiment` Windhawk mod, which recreates the Vista/7
+   * visuals on 10/11 from DWM's own matrix code):
+   *
+   *   • perspective depth **1.01** in units of the window's own size, with a
+   *     compensating `Scale(1/1.01)` — the "Windows 7 scale shrink". In CSS
+   *     terms that is `perspective(1.01 × height)` and a hair of scale.
+   *   • **pitch**: open starts at **+5°** and settles to 0; close goes 0 → **−5°**.
+   *   • **yaw**: none on open; **−2°** on close.
+   *   • **pivot**: open hinges on the frame's **vertical centre**, close curls
+   *     toward its **bottom edge** (`pivotY` .5 vs 1).
+   *   • **depth ramp**: open starts **0.1 window-heights behind** the screen
+   *     plane and **1.7 % above** it, both unwinding as it opens; close does
+   *     not move at all — it only rotates and dims.
+   *   • **easing**: `sqrt(t)` on open (moves immediately, lands gently) and the
+   *     mirror `1 − sqrt(1−t)` on close. This is the compositor's curve, not a
+   *     bezier, and it is why a CSS ease-out never looked right.
+   *   • **opacity**: open `sqrt(t)`, close `1 − t` — the close is the only
+   *     linear part, which is what makes it read as a hard, quick dismissal.
+   *
+   * Durations stay on DWM's theme constants — open **225 ms**, close **155 ms**
+   * (`OPEN_DURATION_MS` / `CLOSE_DURATION_MS` in the same Windhawk source).
+   */
+  const OPEN_MS = 225;
+  const CLOSE_MS = 155;
+
+  /** One step of the open/close projection, as a CSS transform + opacity. */
+  const aeroStep = (t: number, open: boolean, h: number) => {
+    const p = Math.max(0, Math.min(1, t));
+    const ease = open ? Math.sqrt(p) : 1 - Math.sqrt(1 - p);
+    const inv = 1 - ease;
+    const pitch = open ? inv * 5 : ease * -5;
+    const yaw = open ? 0 : ease * -2;
+    /* DWM's perspective is 1.01 in window-size units; scale-shrink cancels it */
+    const depth = 1.01 * h;
+    const shrink = 1 / 1.01;
+    const z = open ? inv * 0.1 : 0;
+    const dy = open ? inv * -0.017 : 0;
+    return {
+      transform: `perspective(${depth.toFixed(1)}px) translate3d(0, ${(dy * h).toFixed(2)}px, ${(z * h).toFixed(2)}px) rotateX(${pitch.toFixed(3)}deg) rotateY(${yaw.toFixed(3)}deg) scale(${shrink.toFixed(4)})`,
+      opacity: open ? ease : 1 - p,
+    };
+  };
+
+  /**
    * Aero's maximize / snap / restore flight, done the way DWM does it: on the
    * compositor. Transitioning left/top/width/height (the old approach) forces a
    * style recalc, a layout pass, a paint and a re-raster of every child of the
@@ -434,20 +482,72 @@ const WindowFrame = memo(function WindowFrame({ win, active, peek, wx, wy, ww, w
     const br = btn?.getBoundingClientRect();
     const sc = view.scale || 1;
     const frame = win.max ? { x: wx, y: wy, w: ww, h: wh } : { x: win.x, y: win.y, w: win.w, h: win.h };
-    const cx = (frame.x + frame.w / 2) * sc;
-    const cy = (frame.y + frame.h / 2) * sc;
-    const sx = br ? Math.max(0.04, Math.min(0.3, br.width / Math.max(1, frame.w * sc))) : 0.08;
-    const sy = br ? Math.max(0.04, Math.min(0.3, br.height / Math.max(1, frame.h * sc))) : 0.08;
-    const tx = br ? (br.left + br.width / 2 - cx) / sc : 0;
-    const ty = br ? (br.top + br.height / 2 - cy) / sc : 40;
-    const fromTaskbar = `translate(${tx}px, ${ty}px) scale(${sx}, ${sy})`;
-    const keyframes = win.min
-      ? [{ transform: "none", opacity: 1, visibility: "visible" }, { transform: fromTaskbar, opacity: 0, visibility: "hidden" }]
-      : [{ transform: fromTaskbar, opacity: 0, visibility: "visible" }, { transform: "none", opacity: 1, visibility: "visible" }];
+    const fw = frame.w * sc;
+    const fh = frame.h * sc;
+    /* DWM shrinks the frame to 60 % of the *taskbar button's* width and puts
+       its hem one button-height above the button, so the window visibly folds
+       away *into* the button rather than onto a point. The aspect ratio is the
+       frame's own, so a tall window stays tall on the way down. */
+    const bw = br ? br.width : 40;
+    const finalW = bw * 0.6;
+    const finalH = finalW * (fh / Math.max(1, fw));
+    const sx = finalW / Math.max(1, fw);
+    const sy = finalH / Math.max(1, fh);
+    /* where the *centre* of that shrunken frame has to end up, then converted
+       to the translate that puts it there (DWM's finalX/finalY are the shrunken
+       frame's top-left, and it hangs above the button) */
+    const left = br ? br.left + finalW * 0.3 : frame.x * sc;
+    const top = br ? br.top - finalH : frame.y * sc;
+    const tx = ((left + finalW / 2) - (frame.x * sc + fw / 2)) / sc;
+    const ty = ((top + finalH / 2) - (frame.y * sc + fh / 2)) / sc;
+    /**
+     * DWM's minimize/restore curve, per frame.
+     *
+     * Minimize: `v1 = t`, `cv = 1 - t` — linear, which is why Aero's minimize
+     * looks mechanical rather than eased.
+     * Restore:  `cv = 1 - sqrt(1 - t)`, `v1 = 1 - cv` — it *launches* out of
+     * the button and settles into place, mirroring the open.
+     *
+     * The tilt is `v1 * (-5°, -8°, -1°)` on pitch/yaw/roll, hinged on the
+     * frame's bottom edge, and the fade is `cv * .85` — the frame is nearly
+     * opaque for most of the trip and only dissolves into the button at the
+     * end. Generating the frames from the curve (rather than giving the
+     * animation two endpoints) is what makes the fold continuous instead of
+     * parking the window for 150 ms and then snapping.
+     */
+    const minStep = (t: number, restoring: boolean) => {
+      const p2 = Math.max(0, Math.min(1, t));
+      const cv = restoring ? 1 - Math.sqrt(1 - p2) : 1 - p2;
+      const v1 = 1 - cv;
+      const x = tx * cv;
+      const y = ty * cv;
+      const sxc = 1 + (sx - 1) * cv;
+      const syc = 1 + (sy - 1) * cv;
+      /* DWM's `.85` multiplier means the whole flight runs a touch under full
+         opacity. Applied literally it would also *start* at 85 %, i.e. the live
+         window would dim 15 % in the first frame — a flicker. So the ramp in is
+         clamped: solid for the first 12 %, then DWM's curve from there. */
+      const op = Math.min(1, (cv * 0.85) / 0.88);
+      return {
+        transform: `perspective(900px) translate(${x.toFixed(2)}px, ${y.toFixed(2)}px) scale(${sxc.toFixed(4)}, ${syc.toFixed(4)}) rotateX(${(v1 * -5).toFixed(2)}deg) rotateY(${(v1 * -8).toFixed(2)}deg) rotateZ(${(v1 * -1).toFixed(2)}deg)`,
+        opacity: +op.toFixed(4),
+        transformOrigin: "50% 100%",
+        visibility: "visible" as const,
+      };
+    };
+    const STEPS = 16;
+    const keyframes: Keyframe[] = [];
+    for (let i = 0; i <= STEPS; i++) {
+      keyframes.push({ ...minStep(i / STEPS, !win.min), offset: i / STEPS });
+    }
+    /* the endpoint of a restore is the window as it really is: fully opaque */
+    if (!win.min) keyframes[keyframes.length - 1].opacity = 1;
+    /* and the endpoint of a minimize is gone, so the frame can be hidden */
+    if (win.min) keyframes[keyframes.length - 1].visibility = "hidden";
     /* same treatment as the maximise flight: the frame that flies is a frozen
        stand-in, not a live window being re-rastered 15 times a second */
     el.classList.add("win-frozen");
-    window.setTimeout(() => el.classList.remove("win-frozen"), 250);
+    const unfreeze = () => el.classList.remove("win-frozen");
     const animation = el.animate(keyframes, {
       duration: 250,
       // DWM's minimize/restore flight is linear; an easing curve here reads as
@@ -455,13 +555,16 @@ const WindowFrame = memo(function WindowFrame({ win, active, peek, wx, wy, ww, w
       easing: "linear",
       fill: "forwards",
     });
-    minMotion.current = animation;
     animation.onfinish = () => {
+      unfreeze();
       animation.cancel();
       if (minMotion.current === animation) minMotion.current = null;
     };
+    animation.oncancel = unfreeze;
+    minMotion.current = animation;
     return () => {
       animation.cancel();
+      unfreeze();
       if (minMotion.current === animation) minMotion.current = null;
     };
   }, [win.min, win.max, win.snap, win.x, win.y, win.w, win.h, fixed, win.app, animationsEnabled, wx, wy, ww, wh]);
@@ -476,31 +579,74 @@ const WindowFrame = memo(function WindowFrame({ win, active, peek, wx, wy, ww, w
    */
   const closeAnchor = useRef<HTMLElement | null>(null);
   const closeFlight = useRef<Animation | null>(null);
+  const openFlight = useRef<Animation | null>(null);
   useEffect(() => {
     if (!win.closing) { closeFlight.current?.cancel(); closeFlight.current = null; return; }
     const el = ref.current;
     if (!el || !animationsEnabled) return;
-    /* the origin is the pressed caption button, in the frame's own coordinates:
-       the dissolve therefore converges on the click, not on the centre */
-    const r = el.getBoundingClientRect();
-    const b = closeAnchor.current?.getBoundingClientRect();
-    const ox = b ? Math.max(2, Math.min(98, ((b.left + b.width / 2 - r.left) / Math.max(1, r.width)) * 100)) : 50;
-    const oy = b ? Math.max(2, Math.min(98, ((b.top + b.height / 2 - r.top) / Math.max(1, r.height)) * 100)) : 12;
-    const origin = `${ox.toFixed(1)}% ${oy.toFixed(1)}%`;
-    const kf: Keyframe[] = [
-      { opacity: 1, transform: "scale(1)", transformOrigin: origin },
-      { opacity: 0, transform: "scale(.88)", transformOrigin: origin },
-    ];
     const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
-    const anim = el.animate(reduced ? [{ opacity: 1 }, { opacity: 0 }] : kf, {
-      duration: 155,
-      easing: "cubic-bezier(.2,.7,.3,1)",
-      fill: "forwards",
-    });
+    if (reduced) {
+      const anim = el.animate([{ opacity: 1 }, { opacity: 0 }], { duration: CLOSE_MS, fill: "forwards" });
+      closeFlight.current = anim;
+      return () => anim.cancel();
+    }
+    const h = el.getBoundingClientRect().height || 400;
+    /* close hinges on the bottom edge (DWM's pivotY 1), so the frame peels
+       upward from where it sits instead of shrinking about its middle. The
+       caption button that was pressed is handed down as the transform origin's
+       x, so the peel also leans toward the click the way the eye expects. */
+    const b = closeAnchor.current?.getBoundingClientRect();
+    const r = el.getBoundingClientRect();
+    const ox = b && r.width ? Math.max(12, Math.min(88, ((b.left + b.width / 2 - r.left) / r.width) * 100)) : 50;
+    const hinge = `${ox.toFixed(1)}% 100%`;
+    const frames: Keyframe[] = [];
+    const STEPS = 16;
+    for (let i = 0; i <= STEPS; i++) {
+      const { transform, opacity } = aeroStep(i / STEPS, false, h);
+      frames.push({ transform, opacity, transformOrigin: hinge, offset: i / STEPS });
+    }
+    /* and no freeze on the close either: it is a tilt and a linear fade at 1:1
+       scale, so the compositor handles it without re-rastering anything */
+    const anim = el.animate(frames, { duration: CLOSE_MS, easing: "linear", fill: "forwards" });
     closeFlight.current = anim;
     return () => { anim.cancel(); if (closeFlight.current === anim) closeFlight.current = null; };
   }, [win.closing, animationsEnabled]);
   const setCloseAnchor = (btn: HTMLElement | null) => { closeAnchor.current = btn; };
+
+  /**
+   * The open projection. DWM starts the animation when the frame is created,
+   * so this runs once per window (not on every re-render) — `opened` latches.
+   */
+  const opened = useRef(false);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || opened.current) return;
+    opened.current = true;
+    const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    if (!animationsEnabled || reduced || win.min) return;
+    /* Note: no `win-frozen` here. Freezing exists to stop a *scale* flight from
+       re-rasterising a live client every frame; the open's projection is
+       effectively 1:1 (scale 1/1.01, a 5° tilt), so there is nothing to save and
+       a frozen frame would show an empty window unfolding — which is the one
+       thing Aero never does. The client is already painted when it starts.
+       (Keep the freeze for minimise/maximise, where the scale really does
+       change by 2×.) */
+    const measure = (): Keyframe[] => {
+      const h = el.getBoundingClientRect().height || 400;
+      const frames: Keyframe[] = [];
+      const STEPS = 20;
+      for (let i = 0; i <= STEPS; i++) {
+        const { transform, opacity } = aeroStep(i / STEPS, true, h);
+        frames.push({ transform, opacity, transformOrigin: "50% 50%", offset: i / STEPS });
+      }
+      return frames;
+    };
+    const frames = measure();
+    const anim = el.animate(frames, { duration: OPEN_MS, easing: "linear", fill: "backwards" });
+    openFlight.current = anim;
+    anim.onfinish = () => { if (openFlight.current === anim) openFlight.current = null; };
+    return () => { anim.cancel(); if (openFlight.current === anim) openFlight.current = null; };
+  }, [animationsEnabled]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const cls = ["win", `app-${win.app}`, active ? "active" : "inactive", win.max ? "max" : "", win.min ? "min" : "", win.closing ? "closing" : "", win.changing ? "changing" : "", win.max || win.snap ? "snapped" : "", frameless ? "frameless" : "", fixed ? "fixed" : "", peek].filter(Boolean).join(" ");
 

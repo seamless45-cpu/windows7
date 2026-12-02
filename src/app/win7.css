@@ -40,7 +40,7 @@
   /* Aero rounds the two top corners only (~6 px at 100%) and squares the bottom
      edge where the frame meets the desktop; maximised and snapped windows lose
      the rounding entirely. */
-  border-radius: 6px 6px 0 0; background: rgba(var(--gc), var(--ga)); box-shadow: 0 0 0 1px rgba(0,0,0,.55), inset 0 0 0 1px rgba(255,255,255,.62), 0 12px 32px rgba(0,0,0,.5); animation: winopen .225s cubic-bezier(.2,.7,.3,1);
+  border-radius: 6px 6px 0 0; background: rgba(var(--gc), var(--ga)); box-shadow: 0 0 0 1px rgba(0,0,0,.55), inset 0 0 0 1px rgba(255,255,255,.62), 0 12px 32px rgba(0,0,0,.5);
   /* Only the compositor's properties are transitioned. Maximise, snap and
      restore run as a transform flight (Window.tsx builds the inverse
      translate+scale from the old rect) because transitioning left/top/width/
@@ -169,22 +169,27 @@
 .win.inactive::before { opacity: .38; }
 .win.max { padding: 0; border-radius: 0; }
 .win.max.changing { border-radius: 6px 6px 0 0; }
-/* Minimize/restore endpoint transforms are calculated from the live taskbar
-   button in Window.tsx; hide only after DWM's short ~150 ms flight completes. */
-.win.min { opacity: 0; pointer-events: none; visibility: hidden; transition: opacity .25s linear, transform .25s linear, visibility 0s .25s; }
-.win.closing { opacity: 0; transform: scale(.92); pointer-events: none; transition: opacity .155s cubic-bezier(.2,.7,.3,1), transform .155s cubic-bezier(.2,.7,.3,1), box-shadow .155s cubic-bezier(.2,.7,.3,1); box-shadow: 0 0 0 1px rgba(0,0,0,.3), inset 0 0 0 1px rgba(255,255,255,.3), 0 6px 16px rgba(0,0,0,.3); }
+/* Minimize/restore is a Web Animation in Window.tsx (it needs the live taskbar
+   button to know where to fold to), so `.win.min` only has to describe the
+   *resting* state: gone, inert, unfocusable. It must not transition anything —
+   a CSS transition on transform/opacity here ran a second 250 ms timeline under
+   the flight, which is why the frame snapped to opacity 0 in its last third
+   instead of landing. The animation keeps `fill: forwards` and the class swap
+   that follows it is a single frame of `visibility: hidden`. */
+.win.min { opacity: 0; pointer-events: none; visibility: hidden; transition: none; }
+/* The close is an animation in Window.tsx, not a CSS transition: two timelines
+   on the same properties (the transition here and the Web Animation there) was
+   making the close start late and finish twice. The frame is inert immediately,
+   and its shadow drops so the dissolve is not carrying a 40 px blur with it. */
+.win.closing { pointer-events: none; will-change: transform, opacity; box-shadow: 0 0 0 1px rgba(0,0,0,.3), inset 0 0 0 1px rgba(255,255,255,.3), 0 6px 16px rgba(0,0,0,.3); }
 .win.dragging { box-shadow: 0 0 0 1px rgba(0,0,0,.5), inset 0 0 0 1px rgba(255,255,255,.5), 0 18px 40px rgba(0,0,0,.45); }
 .win.fixed .w-title { height: 28px; }
-/* Aero opens over ~225 ms with a short fade/scale and eases into place. */
-/* Aero's open animation: the frame fades up while scaling from 85%, and the
-   caption-button row and title light up a fraction later, so the glass reads as
-   being lit rather than pasted in. DWM's curve is a fast-out, gentle-settle
-   bezier (0.2, 0.7, 0.3, 1) over 225 ms. */
-@keyframes winopen {
-  0%   { opacity: 0; transform: scale(.85); }
-  55%  { opacity: 1; }
-  100% { opacity: 1; transform: none; }
-}
+/* The open is a real 3D projection driven from Window.tsx (`aeroStep`): the
+   frame is rotated +5° about its vertical centre and starts a tenth of its own
+   height behind the screen, under a 1.01-depth perspective, then unfolds flat
+   over 225 ms on DWM's sqrt curve. There is deliberately no `winopen` keyframe
+   any more: a scale-from-85 % fade is what every web "window open" effect looks
+   like, and it is not what DWM does — the frame arrives at full size, tilted. */
 @keyframes captionin { from { opacity: 0; } to { opacity: 1; } }
 .win .w-title, .win .w-btns { animation: captionin .26s linear .04s both; }
 /* a window restored from the taskbar uses DWM's 250 ms flight instead of the

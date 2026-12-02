@@ -1008,3 +1008,113 @@ The dialog says which of the two it will be *before* you commit ("will immediate
 machine with a bug check" and why: "the client/server subsystem"), because the point of the
 exercise is to be able to see the mapping. Verified in Chromium: select `csrss.exe` → End
 Process → warning → End process → the 0x000000F4 stop screen, with the real crash-dump text.
+
+## Window open and close: what DWM actually does
+
+The user's report was that the window animations "don't look accurate". They weren't. The
+shell was running a **scale-from-85 % + fade** on open and a **scale-to-88 % + fade** on
+close, both on a generic `cubic-bezier(.2,.7,.3,1)`. That is the web's idea of a window
+animation; Aero has no such thing.
+
+### The source
+
+`Win7Animations` in the reverse-engineered DWM mod (xalejandro's *DWM 3D Transforms*,
+`dwm-3d-experiment.wh.cpp`, which recreates the Vista/7 compositor visuals on Windows 10/11
+from DWM's own matrix code) publishes the model:
+
+| parameter | open | close |
+| --- | --- | --- |
+| duration | 250 ms (`AnimationOpen`) | 166 ms (`AnimationClose`) |
+| msstyle constants | 225 ms | 155 ms |
+| easing | `sqrt(t)` | `1 - sqrt(1 - t)` |
+| pitch (X rotation) | `(1 - ease) * +5°` → flat | `ease * -5°` |
+| yaw (Y rotation) | 0 | `ease * -2°` |
+| pivot Y | `0.5` (vertical centre) | `1` (bottom edge) |
+| z translate | `(1 - ease) * 0.1` (a tenth of the height behind the screen) | none |
+| y translate | `(1 - ease) * -0.017` (1.7 % of the height, upward) | none |
+| opacity | `sqrt(t)` | `1 - t` (linear) |
+| projection | perspective at depth `1.01` × a compensating `Scale(1/1.01)` | same |
+
+Three things follow from that table, and they are exactly what was missing:
+
+1. **The frame does not scale — it arrives at full size, tilted.** A 5° pitch under a
+   1.01-depth perspective is a *projection*, so the far edge foreshortens while the near
+   edge does not. A uniform `scale()` cannot produce that, which is why the old open read as
+   a modal dialog popping up rather than a window unfolding.
+2. **Open and close are not the same motion.** Open hinges on the middle of the frame and
+   unfolds; close hinges on its **bottom edge**, peels up, yaws the other way and fades
+   **linearly**. Close is also 155 ms against open's 225 — it is intentionally a flinch.
+3. **The curve is `sqrt`, not a bezier.** It moves hard in the first frame and creeps in at
+   the end; a cubic-bezier ease-out has a slow start, which is the "wrong" part the eye
+   catches.
+
+### What the shell does now
+
+`Window.tsx` builds the DWM transform itself (`aeroStep`) and plays it as a 20-step Web
+Animation on `transform` + `opacity`, so it is a single compositor layer for the whole
+duration:
+
+* `perspective(1.01 × height)` with `scale(1/1.01)`, `rotateX`, `rotateY`, the z/y offsets
+  and DWM's own `sqrt` easing sampled per step;
+* open: `225 ms`, pivot `50% 50%`, opacity `sqrt(t)`;
+* close: `155 ms`, pivot `50% <pressed caption button> 100%`, opacity `1 - t`;
+* `.win` no longer carries `animation: winopen` and `.win.closing` no longer carries a
+  `transition` — the two-timelines-fighting bug (a CSS transition and a Web Animation on the
+  same properties) meant the close started late and finished twice. There is exactly one
+  timeline per motion now;
+* neither flight freezes the client. `win-frozen` exists to stop a *scale* flight
+  re-rasterising a live window every frame; the open/close projection is effectively 1:1
+  (`scale(1/1.01)`, a 5° tilt), so there is no raster cost to save — and freezing it showed
+  an **empty window unfolding**, which is the one thing Aero never does. Verified by
+  screenshot at 45 ms into the open: the menu bar and the caret are already painted and
+  tilted with the frame. The freeze is kept for minimise/maximise, where the scale really
+  does change 2×.
+
+### Minimize / restore
+
+The same source gives minimize/restore as: `finalW = buttonWidth * 0.6`, aspect preserved,
+landing **above** the button (`finalY = buttonTop - finalH`), tilted `pitch -5°, yaw -8°,
+roll -1°` about the bottom edge, opacity `cv * .85` with `cv = 1 - t` (minimize) and
+`cv = 1 - sqrt(1 - t)` (restore). The shell previously shrank to a flat point *at* the button
+and faded to zero, which is the generic "genie" minimize.
+
+* the keyframes are now **generated from the curve** at 16 steps rather than declared as two
+  endpoints — a two-endpoint animation with an intermediate opacity keyframe parks the frame
+  near full size for 150 ms and then snaps it away in the last third, which is what the
+  sampled frames showed (`0.86 → 0` in one frame);
+* `.win.min` had its own `transition: opacity .25s linear, transform .25s linear` running
+  **under** the Web Animation — a second, competing timeline on the same properties. It is
+  `transition: none` now; the class only describes the resting state.
+
+Measured in Chromium, sampling computed style every frame:
+
+| motion | result |
+| --- | --- |
+| open | 225 ms, 20 samples, opacity `sqrt(t)`, pitch +5° → 0, ends `transform: none` |
+| close | 155 ms, 15 samples, opacity `1 - t` strictly linear, pitch → −5°, yaw → −2° |
+| minimize | 250 ms, 21 samples, scale 1 → 0.6·button, tilt −5/−8/−1°, opacity continuous |
+| restore | 250 ms, 20 samples, launches out of the button, lands at `transform: none` |
+
+## No delayed actions (the other half of the report)
+
+Every hard-coded pause that was making a click feel ignored, and what replaced it:
+
+| where | was | now |
+| --- | --- | --- |
+| taskbar button hover → thumbnail | 380 ms "hover intent" | immediate (a taskbar is not a mobile menu) |
+| thumbnail hover → Aero Peek | 350 ms | immediate — hovering a *specific* thumbnail is unambiguous |
+| Show desktop hover → peek | 400 ms | 400 ms (`PEEK_DELAY_MS`), the one dwell Windows really has |
+| thumbnail hide on mouse-out | 220 ms | 120 ms (enough to cross the gap into the flyout) |
+| window close → frame removed from the store | **300 ms** | **155 ms** (`CLOSE_MS`) — the taskbar button and focus now react when the window is actually gone |
+| `?app=` deep link launch | 260 ms | immediate |
+| Display Settings "keep these settings?" | 400 ms | immediate (it is a 15-second countdown) |
+| Run → launch the command | 30 ms | immediate |
+| sound-scheme change → "Windows Default" sting | 120 ms (and raced the preload, so the first change often played nothing) | immediate, before the preload |
+| reopening a Sticky Notes session | 50 ms staircase per note | all notes at once |
+| theme cross-dissolve bookkeeping | a `themeMix` timestamp nobody read, plus a 460 ms timer to clear it | gone — `<ThemeMix/>` already unmounts on its own transition end |
+
+Delays that are **not** bugs and were kept: the 9 s a balloon tip stays up, the 15 s Display
+Settings countdown, disc-spin/paint/print progress, boot and logon sequencing, the touch
+long-press (600 ms) and double-tap window (380 ms), and the ~140–570 ms gap between a
+lightning strike and its thunder — that is sound travelling, and the clip is scheduled, not
+stuttered.

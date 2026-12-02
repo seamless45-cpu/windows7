@@ -217,7 +217,6 @@ export interface State {
   /** full-screen fade overlay: "out" fades to black, "in" fades back */
   fade: { mode: "out" | "in"; token: number } | null;
   /** cross-fade the desktop when the theme changes */
-  themeMix: number | null;
   /** has a user session ever been started since this page loaded? */
   everLoggedIn: boolean;
   /** hiberfil.sys holds a saved session, so powering on must resume rather than cold boot */
@@ -663,7 +662,6 @@ function init(): State {
     windowIds: [],
     notifyToast: null,
     fade: null,
-    themeMix: null,
     everLoggedIn: false,
     hibernated: false,
     logonStage: "none",
@@ -717,9 +715,13 @@ export function setSettings(patch: Partial<Settings>) {
   if ("soundScheme" in patch && patch.soundScheme !== state.settings.soundScheme) {
     snd.scheme = settings.soundScheme;
     clearCache();
+    /* Windows plays the *new* scheme's "Windows Default" sting the moment you
+       press Apply. This used to be on a 120 ms timer, which is exactly the kind
+       of invented pause that makes a click feel ignored — and it also raced the
+       preload, so the first time you changed scheme the sting could be missing
+       its clip and play nothing at all. Play it now, then warm the rest. */
+    playSys("default");
     preload();
-    // Windows plays the scheme's own "Windows Default" sting when you change it
-    window.setTimeout(() => playSys("default"), 120);
   }
   if ("keyClick" in patch) snd.keyClick = settings.keyClick;
   // Applying a theme (or a wallpaper/colour that belongs to one) is a
@@ -727,11 +729,12 @@ export function setSettings(patch: Partial<Settings>) {
   const themed = ("theme" in patch && patch.theme !== state.settings.theme)
     || ("wallpaper" in patch && patch.wallpaper !== state.settings.wallpaper)
     || ("colorKey" in patch && patch.colorKey !== state.settings.colorKey);
-  if (themed) {
-    setState({ settings, themeMix: Date.now() });
-    window.setTimeout(() => setState({ themeMix: null }), 460);
-    return;
-  }
+  /* The cross-dissolve itself is owned by <ThemeMix/>, which keys off the
+     wallpaper/theme values and unmounts when its own transition ends. There
+     used to be a `themeMix` timestamp here with a matching timer to clear it,
+     but nothing ever read it: two timers doing bookkeeping for a transition
+     that is already self-limiting. */
+  void themed;
   setState({ settings });
 }
 
@@ -1161,6 +1164,16 @@ export function focusWin(id: string) {
   setState({ windows: state.windows.map((q) => (q.id === id ? { ...q, min: false, z: ++zTop } : q)), focus: id, desktopShown: false, hiddenIds: [] });
 }
 
+/**
+ * DWM's window-open and window-close durations, from its theme constants
+ * (`OPEN_DURATION_MS` / `CLOSE_DURATION_MS`, as published in the Windhawk DWM
+ * animation mods). Everything that has to line up with a window appearing or
+ * disappearing — the close teardown, the sound, the taskbar button — uses these
+ * two numbers, so nothing can drift a frame or two out of step again.
+ */
+export const OPEN_MS = 225;
+export const CLOSE_MS = 155;
+
 export function closeWin(id: string, force = false) {
   const g = guards.get(id);
   if (!force && g && g()) return;
@@ -1168,11 +1181,14 @@ export function closeWin(id: string, force = false) {
   const w = state.windows.find((q) => q.id === id);
   if (!w) return;
   patchWin(id, { closing: true });
+  /* DWM's close is 155 ms. The frame used to be held for 300 ms, which put a
+     visible gap between "the window is gone" and "the taskbar button reacts":
+     the entry is removed when the animation is over, not when it feels safe. */
   setTimeout(() => {
     const wins = state.windows.filter((q) => q.id !== id);
     const top = wins.filter((q) => !q.min && !q.closing).sort((a, b) => b.z - a.z)[0];
     setState({ windows: wins, focus: state.focus === id ? top?.id ?? null : state.focus, peek: state.peek === id ? null : state.peek });
-  }, 300);
+  }, CLOSE_MS);
 }
 
 export function minWin(id: string) {
@@ -1857,10 +1873,8 @@ export function fadeThrough(mid: () => void, ms = 220) {
 }
 
 /** Fade the desktop when a theme is applied (Windows cross-fades the shell). */
-export function mixTheme(patch: Partial<Settings>, ms = 300) {
+export function mixTheme(patch: Partial<Settings>) {
   setSettings(patch);
-  setState({ themeMix: Date.now() });
-  window.setTimeout(() => setState({ themeMix: null }), ms + 80);
 }
 
 /**

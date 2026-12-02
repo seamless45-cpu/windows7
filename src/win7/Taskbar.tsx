@@ -174,9 +174,12 @@ export function Taskbar() {
   const vertical = tb.pos === "left" || tb.pos === "right";
   const [hover, setHover] = useState<{ key: string; rect: DOMRect } | null>(null);
   const [revealed, setRevealed] = useState(false);
+  /* Aero Peek's dwell before the desktop turns to outlines. Windows 7's own
+     peek delay is around a second; 400 ms is the shortest dwell that still
+     reads as intentional on hover rather than as a flicker. */
+  const PEEK_DELAY_MS = 400;
   const hoverT = useRef<ReturnType<typeof setTimeout> | null>(null);
   const peekT = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const showT = useRef<ReturnType<typeof setTimeout> | null>(null);
   const now = useNow(1000);
   const online = settings.defaults.net !== "off";
 
@@ -210,10 +213,13 @@ export function Taskbar() {
   const clearHover = () => {
     if (hoverT.current) clearTimeout(hoverT.current);
     if (peekT.current) clearTimeout(peekT.current);
+    /* leaving the button to *enter the thumbnail itself* crosses a gap, so the
+       hide waits a beat — but a fifth of a second is already generous for that,
+       and anything longer is the flyout hanging around after the pointer left. */
     hoverT.current = setTimeout(() => {
       setHover(null);
       setState({ peek: getState().peek === "all" ? "all" : null });
-    }, 220);
+    }, 120);
   };
   const keepHover = () => {
     if (hoverT.current) clearTimeout(hoverT.current);
@@ -401,12 +407,15 @@ export function Taskbar() {
                 onMouseEnter={(e) => {
                   keepHover();
                   const el = e.currentTarget;
-                  if (showT.current) clearTimeout(showT.current);
-                  if (g.wins.length) showT.current = setTimeout(() => setHover({ key: g.key, rect: el.getBoundingClientRect() }), hover ? 0 : 380);
+                  /* Windows 7 shows the thumbnail as soon as the pointer is on
+                     the button. There used to be a 380 ms "hover intent" here,
+                     which is a mobile-menu convention: on a taskbar it reads as
+                     the button being slow to answer. The rect is measured now,
+                     at enter, so the flyout is positioned on the same frame. */
+                  if (g.wins.length) setHover({ key: g.key, rect: el.getBoundingClientRect() });
                   else setHover(null);
                 }}
                 onMouseLeave={() => {
-                  if (showT.current) clearTimeout(showT.current);
                   clearHover();
                 }}
               >
@@ -450,7 +459,7 @@ export function Taskbar() {
           onMouseEnter={() => {
             if (!tb.peek) return;
             if (peekT.current) clearTimeout(peekT.current);
-            peekT.current = setTimeout(() => setState({ peek: "all" }), 400);
+            peekT.current = setTimeout(() => setState({ peek: "all" }), PEEK_DELAY_MS);
           }}
           onMouseLeave={() => {
             if (peekT.current) clearTimeout(peekT.current);
@@ -467,7 +476,9 @@ export function Taskbar() {
               className={"thumb" + (w.id === focus ? " active" : "")}
               onMouseEnter={() => {
                 if (peekT.current) clearTimeout(peekT.current);
-                if (tb.peek) peekT.current = setTimeout(() => setState({ peek: w.id }), 350);
+                /* hovering a specific thumbnail is already an unambiguous
+                   request: peek that window at once instead of waiting */
+                if (tb.peek) setState({ peek: w.id });
               }}
               onMouseLeave={() => {
                 if (peekT.current) clearTimeout(peekT.current);
