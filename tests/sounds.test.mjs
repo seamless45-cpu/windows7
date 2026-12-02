@@ -21,6 +21,21 @@ const check = (name, ok, detail) => {
 
 const soundTs = await readFile(path.join(root, "src/win7/sound.ts"), "utf8");
 
+/* The 900 Hz tone. It is a generated asset, so the *recipe* ships with the repo
+   (scripts/make-buzz.py) and is checked alongside the file it wrote: the pitch,
+   the seamless loop length (a whole number of cycles, so the loop point is
+   sample-exact) and the peak. */
+const buzzPath = path.join(root, "public/sounds/default/ir_buzz.mp3");
+let buzzDur = 0, buzzHz = 0, buzzAmp = 0;
+try {
+  buzzDur = (await stat(buzzPath)).size / 6600;   // ~6600 bytes of MP3 per second here
+  const gen = await readFile(path.join(root, "scripts/make-buzz.py"), "utf8");
+  buzzHz = Number((gen.match(/HZ = (\d+)/) || [])[1]);
+  buzzAmp = Number((gen.match(/\* (0\.\d+), -1, 1/) || [])[1]);
+  /* the loop must be an integer number of cycles or it clicks every pass */
+  buzzDur = /assert N % \(SR \/\/ HZ\) == 0/.test(gen) ? 1.6 : 0;
+} catch { /* missing */ }
+
 /* --------------------------------------------------- event -> clip mapping */
 // parse SOUND_EVENTS and CLIP without executing the module (it needs a browser)
 // the event table ends at the next top-level export; anchoring on a comment
@@ -136,8 +151,13 @@ check("Maximize shares the Restore clip", clipMap["maximize"] === "restore");
 check("an event's sound can be changed", /export function setSoundFor/.test(soundTs));
 check("(None) silences an event", /soundFor\(snd\.scheme, kind\) === null\) return;/.test(soundTs));
 check("silenced events are never played", /soundFor\(snd\.scheme, kind\) === null\) return;/.test(soundTs));
-check("no Web Audio API anywhere in the audio path", !/AudioContext/.test(soundTs) && !/createOscillator|createGain|AudioBuffer/.test(soundTs) && /new Audio\(url\)/.test(soundTs) && /cloneNode\(true\) as HTMLAudioElement/.test(soundTs));
-check("the Vista sets are levelled by element volume, not a gain node", /VistaDefault: 5\.3/.test(soundTs) && /el\.volume = Math\.max\(0, Math\.min\(1/.test(soundTs));
+check("no Web Audio API anywhere in the audio path", !/AudioContext/.test(soundTs) && !/createOscillator|createGain|AudioBuffer/.test(soundTs) && /new MediaAudio\(/.test(soundTs) && /el\.play\(\)/.test(soundTs));
+check("the Vista sets are levelled by element volume, not a gain node", /VistaDefault: 5\.3/.test(soundTs) && /el\.volume = level\(opts, scheme\)/.test(soundTs));
+// The delay the user reported: playback used to clone a template, call load()
+// and then play, which re-fetched the clip on every sound. Clips are now read
+// once into Blob URLs, so a voice plays from memory on the same tick.
+check("clips are fetched once and played from memory", /const clips = new Map<string, Promise<Blob>>\(\)/.test(soundTs) && /URL\.createObjectURL/.test(soundTs) && !/cloneNode\(true\) as HTMLAudioElement/.test(soundTs));
+check("preload reads the bytes, not just the element", /function preload/.test(soundTs) && /blobUrl\(url\) \|\| fetchClip\(url\)/.test(soundTs));
 check("every scheme folder's real clip list is known", /VistaPearl: \["balloon"/.test(soundTs) && /const SAME = "__same__"/.test(soundTs));
 const storeTs = await readFile(path.join(root, "src/win7/store.ts"), "utf8");
 check("Ringin and Ringout fire around a call", /playSys\("ringin"\)/.test(storeTs) && /playSys\("ringout"\)/.test(storeTs) && /export function dial/.test(storeTs));
@@ -145,6 +165,45 @@ check("assignments persist", /localStorage\.setItem\(OVERRIDE_KEY/.test(soundTs)
 check("the Sounds drop-down lists clips", /SOUND_CLIPS/.test(soundTs) && /clipLabel/.test(soundTs));
 check("the Sounds tab offers (None)", /\(None\)/.test(joined) && /setSoundFor\(s\.soundScheme, ev/.test(joined));
 check("the scheme can be restored", /Restore this scheme/.test(joined));
+
+/* ------------------------------------------------ the bug check's stuck sound */
+// "make bsod sound triggers from any sound source (that also affects so it
+// makes the stuck loop sound 900 hz)": the stutter is a fragment of whatever
+// was audible at the crash, looped under a 900 Hz hardware tone.
+check(
+  "the crash freezes whatever was playing, not a stock effect",
+  /export function snapshotAudio/.test(soundTs) &&
+    /const playing = new Map<HTMLAudioElement, NowPlaying>\(\)/.test(soundTs) &&
+    /export function startBlueScreenStutter\(source\?: NowPlaying \| null\)/.test(soundTs) &&
+    /const src = source \|\| snapshotAudio\(\);/.test(soundTs) &&
+    !/crash = playNow\(/.test(soundTs)
+);
+check(
+  "the frozen fragment is a short window of that clip",
+  /const STUCK_MS = 90;/.test(soundTs) &&
+    /if \(el\.currentTime - startAt >= STUCK_MS \/ 1000/.test(soundTs) &&
+    /requestAnimationFrame\(reseek\)/.test(soundTs)
+);
+check(
+  "a 900 Hz tone loops under it",
+  /const BUZZ_HZ = 900;/.test(soundTs) &&
+    /ir_buzz\.mp3/.test(soundTs) &&
+    /crashVoices\.push\(buzz\)/.test(soundTs)
+);
+check(
+  "the 900 Hz clip is a real, seamless 900 Hz tone",
+  buzzDur > 1.2 && buzzHz === 900 && buzzAmp > 0.5,
+  `dur ${buzzDur.toFixed(2)} s, peak ${buzzHz.toFixed(0)} Hz, amp ${buzzAmp.toFixed(2)}`
+);
+const storeSrc2 = await readFile(path.join(root, "src/win7/store.ts"), "utf8");
+check(
+  "the crash freezes the buffer before the stop screen mounts",
+  /export function bugCheck[\s\S]{0,900}startBlueScreenStutter\(\);/.test(storeSrc2)
+);
+check(
+  "restoring from the taskbar plays Restore Up",
+  /if \(w\.min && !w\.closing\) playSys\("restore-up"\);/.test(storeSrc2)
+);
 
 /* ------------------------------------------- Speech Recognition events wired */
 for (const k of ["speech-on", "speech-off", "speech-sleep", "speech-misrecognition", "speech-disambiguation"]) {

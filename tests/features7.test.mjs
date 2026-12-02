@@ -185,7 +185,9 @@ check("the BSOD names the failing module with its base address", /base at FFFFF8
 check("the stop screen uses Lucida Console on the 640 px canvas", /Lucida Console/.test(css) && /max-width: 640px/.test(css));
 // the crash sound: the audio device loops its last buffer, or the PC speaker beeps
 const snd = await src("src/win7/sound.ts");
-check("the crash sound loops a real clip, with no synthesiser", /export function startBlueScreenStutter/.test(snd) && /loop: true/.test(snd) && !/createOscillator|AudioContext/.test(snd));
+// The stutter is no longer a stock loop: it freezes a 90 ms window of whatever
+// was audible, under a 900 Hz hardware tone. Both are plain audio elements.
+check("the crash sound is a frozen buffer plus a 900 Hz tone, with no synthesiser", /export function startBlueScreenStutter/.test(snd) && /const STUCK_MS = 90;/.test(snd) && /BUZZ_HZ = 900/.test(snd) && !/createOscillator|AudioContext/.test(snd));
 check("thunder is two real clips", /export function playThunder/.test(snd) && /ir_inter\.mp3/.test(snd) && /tada\.mp3/.test(snd));
 check("Control Panel and the Start menu list the simulator", /bsod: \{ title: "Blue Screen of Death Simulator"/.test(cp) && /app\("bsod", "Blue Screen of Death Simulator"\)/.test(menu));
 
@@ -215,7 +217,7 @@ check("the active Aero frame has a coloured glow and a bright rim", /\.win\.acti
 check("the inactive Aero frame drops to a faint tint", /\.win\.inactive \{ background: rgba\(var\(--gc\), calc\(var\(--ga\) \* \.34\)\)/.test(css));
 check("the Aero caption text keeps its glow", /\.win\.active \.w-title-text \{[\s\S]{0,220}0 0 17px rgba\(255,255,255,\.6\)/.test(css));
 check("jump lists use the Aero glass panel and section rules", /\.jl-sec \{[\s\S]{0,200}border-top: 1px solid #dfe7f1/.test(css2) && /\.jl-item:hover \{[\s\S]{0,160}box-shadow: inset 0 0 0 1px rgba\(255,255,255,\.85\)/.test(css2));
-check("windows open over 225 ms and close over 155 ms (DWM projections)", /const OPEN_MS = 225;/.test(await src("src/win7/Window.tsx")) && /const CLOSE_MS = 155;/.test(await src("src/win7/Window.tsx")));
+check("windows open over 250 ms and close over 166 ms (DWM projections)", /const OPEN_MS = 250;/.test(await src("src/win7/Window.tsx")) && /const CLOSE_MS = 166;/.test(await src("src/win7/Window.tsx")));
 check("the secure-desktop fade is linear each way", /\.fade-black\.out \{ animation: fadeto \.26s linear/.test(css) && /\.fade-black\.in \{ animation: fadefrom \.3s linear/.test(css));
 check("the caption lights up just after the frame", /\.win \.w-title, \.win \.w-btns \{ animation: captionin \.26s linear \.04s both/.test(css));
 
@@ -303,7 +305,7 @@ check("the event layer sits above the taskbar but below the saver", /\.event-lay
 const win = await src("src/win7/Window.tsx");
 const tb = await src("src/win7/Taskbar.tsx");
 check("maximize/restore anchors the Aero edge instead of the centre", /prevG\.max && !geom\.max \? "top right"/.test(win) && /transformOrigin: origin/.test(win));
-check("close dissolves toward the pressed caption button", /closeAnchor\.current\?\.getBoundingClientRect/.test(await src("src/win7/Window.tsx")) && /setCloseAnchor\(e\.currentTarget\)/.test(await src("src/win7/Window.tsx")));
+check("the close peels up from the frame's bottom edge (DWM's pivotY 1)", /const pivotY = open \? 0\.5 : 1;/.test(await src("src/win7/Window.tsx")) && /const pivotPx = \(pivotY - 0\.5\) \* h;/.test(await src("src/win7/Window.tsx")));
 check("the taskbar has no animations except the balloon", /\.taskbar \{[^}]*transition: none/.test(css) && /\.tb-btn \{[^}]*transition: none/.test(css) && /\.flyout \{[^}]*animation: none/.test(css) && /\.jumplist \{ animation: none/.test(css.replace(/\n/g, " ")) && /\.thumbs \{[^}]*animation: none/.test(css.replace(/\n/g, " ")) && /\.balloon \{[^}]*animation: balloonin/.test(css));
 check("the balloon is a Win 7 speech bubble, not a yellow box", /\.balloon \{[\s\S]{0,400}border: 1px solid #8b8b8b/.test(css) && /\.balloon-tail/.test(css) && /className=\{`balloon ball-\$\{pos\}/.test(tb));
 check("the balloon rises 250 ms, dwells 9 s and fades out over 300 ms", /@keyframes balloonin \{ from \{ opacity: 0; transform: translateY\(8px\)/.test(css) && /dismiss, 9000\)/.test(tb) && /animation: balloonout \.3s/.test(css));
@@ -414,15 +416,24 @@ check(
 );
 check(
   "close is shorter than open, tilts the other way and fades linearly",
-  /const OPEN_MS = 225;/.test(winSrc) && /const CLOSE_MS = 155;/.test(winSrc) &&
+  /const OPEN_MS = 250;/.test(winSrc) && /const CLOSE_MS = 166;/.test(winSrc) &&
     /const yaw = open \? 0 : ease \* -2;/.test(winSrc) &&
     /duration: CLOSE_MS, easing: "linear", fill: "forwards"/.test(winSrc)
 );
 check(
-  "open hinges on the middle of the frame, close on its bottom edge",
-  /transformOrigin: "50% 50%"/.test(winSrc) &&
-    /const hinge = `\$\{ox\.toFixed\(1\)\}% 100%`/.test(winSrc) &&
-    /transformOrigin: "50% 50%"/.test(winSrc)
+  "the hinge is baked into the matrix, not handed to transform-origin",
+  // DWM composes T(-w/2,-h/2)·Perspective·T(w/2,h/2): the camera is always on
+  // the frame's centre. Putting the close's origin on the bottom edge would
+  // move CSS's vanishing point down there too, which the compositor never does.
+  /const pivotY = open \? 0\.5 : 1;/.test(winSrc) &&
+    /const pivotPx = \(pivotY - 0\.5\) \* h;/.test(winSrc) &&
+    /translateY\(\$\{pivotPx\.toFixed\(2\)\}px\)/.test(winSrc) &&
+    !/transformOrigin: "50% 100%"[\s\S]{0,80}aeroStep/.test(winSrc)
+);
+check(
+  "minimize and restore use DWM's asymmetric opacity",
+  /const op = restoring \? cv : cv \* 0\.85;/.test(winSrc) &&
+    /const persp = \(1\.01 \* fh\)\.toFixed\(1\);/.test(winSrc)
 );
 check(
   "closing is exactly one animation — no CSS transition racing the Web Animation",
@@ -431,8 +442,8 @@ check(
     /\.win\.closing \{ pointer-events: none; will-change: transform, opacity/.test(css)
 );
 check(
-  "the close tears the window down on the 155 ms animation, not a padded 300",
-  /export const CLOSE_MS = 155;/.test(storeSrc) && /\}, CLOSE_MS\);/.test(storeSrc) &&
+  "the close tears the window down on the 166 ms animation, not a padded 300",
+  /export const CLOSE_MS = 166;/.test(storeSrc) && /\}, CLOSE_MS\);/.test(storeSrc) &&
     !/\}, 300\);/.test(storeSrc)
 );
 check(
@@ -449,14 +460,14 @@ check(
     /rotateX\(\$\{\(v1 \* -5\)/.test(winSrc) &&
     /rotateY\(\$\{\(v1 \* -8\)/.test(winSrc) &&
     /rotateZ\(\$\{\(v1 \* -1\)/.test(winSrc) &&
-    /cv \* 0\.85/.test(winSrc) &&
-    /transformOrigin: "50% 100%"/.test(winSrc)
+    /const op = restoring \? cv : cv \* 0\.85;/.test(winSrc) &&
+    /const piv = fh \/ 2;/.test(winSrc)
 );
 check(
   "minimize and restore are generated from DWM's curve, not two endpoints",
   /const cv = restoring \? 1 - Math\.sqrt\(1 - p2\) : 1 - p2;/.test(winSrc) &&
     /keyframes\.push\(\{ \.\.\.minStep\(i \/ STEPS, !win\.min\), offset: i \/ STEPS \}\)/.test(winSrc) &&
-    /keyframes\[keyframes\.length - 1\]\.opacity = 1/.test(winSrc)
+    /if \(win\.min\) keyframes\[keyframes\.length - 1\]\.visibility = "hidden";/.test(winSrc)
 );
 check(
   "a taskbar thumbnail appears on hover with no hover-intent timer",

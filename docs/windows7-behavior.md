@@ -1024,8 +1024,7 @@ from DWM's own matrix code) publishes the model:
 
 | parameter | open | close |
 | --- | --- | --- |
-| duration | 250 ms (`AnimationOpen`) | 166 ms (`AnimationClose`) |
-| msstyle constants | 225 ms | 155 ms |
+| duration | **250 ms** (`AnimationOpen`) | **166 ms** (`AnimationClose`) |
 | easing | `sqrt(t)` | `1 - sqrt(1 - t)` |
 | pitch (X rotation) | `(1 - ease) * +5°` → flat | `ease * -5°` |
 | yaw (Y rotation) | 0 | `ease * -2°` |
@@ -1047,6 +1046,19 @@ Three things follow from that table, and they are exactly what was missing:
 3. **The curve is `sqrt`, not a bezier.** It moves hard in the first frame and creeps in at
    the end; a cubic-bezier ease-out has a slow start, which is the "wrong" part the eye
    catches.
+4. **The pivot is a hinge, not a transform origin.** DWM composes
+   `T(-w/2,-h/2) · Perspective(1.01) · T(w/2,h/2)`, so the camera is *always* on the frame's
+   centre and the rotation happens about a point inside that camera. CSS derives its
+   vanishing point from `transform-origin`, so the first pass — which set the close's origin
+   to `50% 100%` — moved the vanishing point down to the bottom edge as well, bowing the
+   window the wrong way. The origin now stays centred and the hinge is baked into the
+   transform chain (`translateY(pivot) → rotate → translateY(-pivot)`), exactly as
+   `BuildMatrix` does.
+
+Durations come from the compositor, not the theme: `CTopLevelWindow3D::StartAnimation` sets
+`GetDurationValue()` to **0.25 s** for open, minimize and restore, and **0.166 s** for close.
+The `.msstyle` storyboard constants (225 / 155 ms) are the *theme's* numbers; the animation
+you actually see is the compositor's, so 250 / 166 is what the shell plays.
 
 ### What the shell does now
 
@@ -1056,8 +1068,8 @@ duration:
 
 * `perspective(1.01 × height)` with `scale(1/1.01)`, `rotateX`, `rotateY`, the z/y offsets
   and DWM's own `sqrt` easing sampled per step;
-* open: `225 ms`, pivot `50% 50%`, opacity `sqrt(t)`;
-* close: `155 ms`, pivot `50% <pressed caption button> 100%`, opacity `1 - t`;
+* open: `250 ms`, camera centred, opacity `sqrt(t)`;
+* close: `166 ms`, hinge on the bottom edge inside a centred camera, opacity `1 - t`;
 * `.win` no longer carries `animation: winopen` and `.win.closing` no longer carries a
   `transition` — the two-timelines-fighting bug (a CSS transition and a Web Animation on the
   same properties) meant the close started late and finished twice. There is exactly one
@@ -1078,6 +1090,12 @@ roll -1°` about the bottom edge, opacity `cv * .85` with `cv = 1 - t` (minimize
 `cv = 1 - sqrt(1 - t)` (restore). The shell previously shrank to a flat point *at* the button
 and faded to zero, which is the generic "genie" minimize.
 
+* opacity is **asymmetric**, as in the source: `minimize ? cv * .85 : cv`. An earlier pass
+  clamped it to avoid a 15 % dim on the first frame; that clamp was fighting the source and
+  is gone — the minimize really does drop a few percent immediately, and a restore comes back
+  to full opacity;
+* the perspective is the same `1.01 × height` the open/close uses, not an arbitrary 900 px,
+  and the tilt hinges on the bottom edge through the same baked-in chain;
 * the keyframes are now **generated from the curve** at 16 steps rather than declared as two
   endpoints — a two-endpoint animation with an intermediate opacity keyframe parks the frame
   near full size for 150 ms and then snaps it away in the last third, which is what the
@@ -1090,8 +1108,8 @@ Measured in Chromium, sampling computed style every frame:
 
 | motion | result |
 | --- | --- |
-| open | 225 ms, 20 samples, opacity `sqrt(t)`, pitch +5° → 0, ends `transform: none` |
-| close | 155 ms, 15 samples, opacity `1 - t` strictly linear, pitch → −5°, yaw → −2° |
+| open | 250 ms, 21 samples, opacity `sqrt(t)`, pitch +5° → 0, settles at 282 ms (2 frames of slack) |
+| close | 166 ms, 16 samples, opacity `1 - t` strictly linear, reaches 0 at 170 ms, pitch → −5°, yaw → −2° |
 | minimize | 250 ms, 21 samples, scale 1 → 0.6·button, tilt −5/−8/−1°, opacity continuous |
 | restore | 250 ms, 20 samples, launches out of the button, lands at `transform: none` |
 
@@ -1110,6 +1128,7 @@ Every hard-coded pause that was making a click feel ignored, and what replaced i
 | Display Settings "keep these settings?" | 400 ms | immediate (it is a 15-second countdown) |
 | Run → launch the command | 30 ms | immediate |
 | sound-scheme change → "Windows Default" sting | 120 ms (and raced the preload, so the first change often played nothing) | immediate, before the preload |
+| every system sound | cloned + `load()` + `play()` → a fresh HTTP fetch per play | played from an in-memory Blob URL, 3–18 ms |
 | reopening a Sticky Notes session | 50 ms staircase per note | all notes at once |
 | theme cross-dissolve bookkeeping | a `themeMix` timestamp nobody read, plus a 460 ms timer to clear it | gone — `<ThemeMix/>` already unmounts on its own transition end |
 
@@ -1118,3 +1137,64 @@ Settings countdown, disc-spin/paint/print progress, boot and logon sequencing, t
 long-press (600 ms) and double-tap window (380 ms), and the ~140–570 ms gap between a
 lightning strike and its thunder — that is sound travelling, and the clip is scheduled, not
 stuttered.
+
+## Sound: the delay was the fetch, not the decode
+
+System sounds were late — up to a few hundred milliseconds after the click, and the first
+play of a rarely-used clip arrived *after* the whole file had downloaded. The cause was in
+`play()`:
+
+```ts
+el = base.cloneNode(true)        // a copy of a warmed element
+el.load()                        // ← throws away the clone's buffer and refetches
+el.play()
+```
+
+Chrome does not share decoded audio between media elements, so every clone started from
+`readyState 0` and re-requested the MP3. Measured in Chromium: `ready=0` on **every** single
+sound, including the ones `preload()` had just warmed, and clones of the same clip competed
+for the connection on rapid events.
+
+Playback now reads each clip **once**, as an `ArrayBuffer`, and plays it from a
+`URL.createObjectURL` Blob URL. Blob playback never touches the network and decodes from
+memory on the tick it is told to play, so:
+
+| | before | now |
+| --- | --- | --- |
+| first play of a warmed clip | new HTTP request, `ready=0` | in-memory, `ready=4` |
+| repeat of the same clip | another request, races the previous one | same blob, no request |
+| first play of an unwarmed clip | silent until the file arrives | starts when it arrives (never dropped) |
+| voices | clones of a template | a small per-clip pool, reused once a voice has ended |
+
+Measured start latency after the change: **3–18 ms** for a memory-backed clip (that is the
+element's own `playing` event, not the request). `preload()` warms both the event clips and
+the two the crash needs, and `clearCache()` revokes the Blob URLs when the scheme changes.
+
+One more missing sound: **restoring a window from the taskbar played nothing**. Windows 7
+plays "Restore Up" there, so `focusWin()` now does exactly that when the window was minimized
+— and only then, so re-focusing an already-open window stays silent.
+
+## The blue screen's stuck sound, from whatever was playing
+
+A machine that stops mid-playback leaves the codec repeating the last DMA buffer it was
+handed: a short fragment of *whatever was playing at that instant*, never a separate effect.
+The simulator used to loop the stock `ir_end` clip, so a crash from a menu sounded identical
+to a crash from silence.
+
+* Every voice now records its clip URL when it starts (`playing`), and `bugCheck()` calls
+  `startBlueScreenStutter()` **before** it changes the store — so what gets frozen is what was
+  audible at the instant of the stop, not what the stop screen happens to look like. The stop
+  screen adopts the running stutter instead of restarting it (`isCrashing()`).
+* The stutter is a **90 ms window** of that clip, starting just before the crash, re-seeked
+  from `requestAnimationFrame` as it is reached — the same fragment over and over, which is
+  what a stuck buffer sounds like. Verified in Chromium: the frozen voice's `currentTime`
+  tracks an 90 ms window and resets (`0.395 → 0.469 → 0.393 …`) while the crash screen is up.
+* **900 Hz.** Under it runs the tone the dead hardware is left emitting: a new generated
+  asset, `public/sounds/default/ir_buzz.mp3`, 900 Hz for 1.6 s (1440 whole cycles — the loop
+  point is sample-exact, so it does not click), with a whisper of second harmonic and a 3 Hz
+  rail wobble so it reads as electrical rather than as a test tone. It is the loud, steady
+  layer; the frozen buffer rides at 45 %. Both are ordinary looping `HTMLAudioElement`s — no
+  Web Audio, still on the `no Web Audio API anywhere` rule. The recipe ships as
+  `scripts/make-buzz.py`.
+* Out of silence, `snapshotAudio()` falls back to a slice of the crash buffer so the stop
+  screen is never silent.
