@@ -233,15 +233,19 @@ check("Lightning Tap Tap is a registered program with its own icon", /lightning:
 check("Run accepts lightning / tap / lightningtaptap", /lc === "tap"/.test(store) && /lightning: "lightning"/.test(store));
 check("launching the storm never opens a window", /if \(app === "lightning"\) \{ startLightning\(\); return ""; \}/.test(store) && /export function startLightning/.test(store));
 check("the event overlays the desktop and only the bubble can end it", /export function EventLayer/.test(await src("src/win7/system.tsx")) && /<EventLayer \/>/.test(await src("src/win7/Shell.tsx")) && /event: "lightning" \| null/.test(store) && /export function endEvent/.test(store));
-check("the storm draws generated channels, not photographs", /function buildChannel/.test(bolt) && /function bolt\(/.test(bolt) && !/strike-1\.jpg/.test(bolt) && /\.lt-channel\b/.test(css3));
+check("the storm draws generated channels, not photographs", /function buildChannel/.test(bolt) && /function channel\(/.test(bolt) && !/strike-1\.jpg/.test(bolt) && /\.lt-channel\b/.test(css3));
 check("the channel is reseeded every 10 ms from the frame clock", /const RESEED_MS = 10/.test(bolt) && /now - last >= RESEED_MS/.test(bolt) && /requestAnimationFrame\(reseed\)/.test(bolt));
 check("the channel has no glow layer", !/\.lt-glow/.test(css3) && !/drop-shadow/.test(css3.slice(css3.indexOf(".lt-channel"), css3.indexOf(".lt-vignette"))) && /no bloom,\s*\n?\s*blur or drop-shadow/.test(css3.replace(/\*/g,"")) === false ? !/\.lt-glow/.test(css3) : true);
-check("the channel pins its touchdown under the tap", /const ground: Pt = \{ x: sx, y: sy \}/.test(bolt) && /bolt\(rand, top, ground/.test(bolt));
+check("the channel pins its touchdown under the tap", /channel\(rand, \{ x: sx, y: sy \}, -Math\.PI \/ 2 \+ lean/.test(bolt));
 check("the strike costs one compositor transform and no redraw", /translate3d\(\$\{dx/.test(bolt) && /requestAnimationFrame\(loop\)/.test(bolt) && /ampRef\.current \*= 0\.86/.test(bolt));
 check("the shake re-randomises its axis on every frame", /Math\.random\(\) \* TAU/.test(bolt) && /Math\.random\(\) \* 0\.45/.test(bolt) && /const TAU = Math\.PI \* 2/.test(bolt));
 check("motion blur is a toggle and degrades instead of lagging", /Realistic motion blur/.test(bolt) && /blur\(\$\{\(Math\.hypot\(dx, dy\) \* 0\.16\)/.test(bolt) && /dt > 24 \? slow \+ 1/.test(bolt));
 check("the bubbles are draggable glass outside the shaking layer", /\.lt-world \{[^}]*inset: -6%/.test(css3) && /className=\{"lt-bubble "/.test(bolt) && /\.lt-bubble \{[\s\S]{0,600}backdrop-filter: blur\(12px\)/.test(css3) && !/<div className="lt-world"[\s\S]{0,4000}<Bubble/.test(bolt.replace(/\/\*[\s\S]*?\*\//g, "")));
-check("the channel is a hairline with a bright core, never a glow", /\.lt-channel \{[\s\S]{0,200}stroke-width: 1\.15/.test(css3) && /\.lt-core \{[\s\S]{0,160}stroke-width: \.55/.test(css3) && !/\.lt-glow/.test(css3) && !/ltstrike/.test(css3));
+check("the channel is a tapering trunk plus hairline branches, never a glow", /\.lt-channel \{[\s\S]{0,200}stroke-width: 2\.1/.test(css3) && /\.lt-tips \{[\s\S]{0,240}stroke-width: \.7/.test(css3) && !/\.lt-glow/.test(css3) && !/ltstrike/.test(css3));
+check("the storm sits on the screen that was just in use", /async function captureBackdrop/.test(bolt) && /document\.querySelector<HTMLElement>\("\.wp-layer"\)/.test(bolt) && /rasterise\(el\)/.test(bolt) && !/\.lt-sky \{[^}]*linear-gradient/.test(css3.replace(/\/\*[\s\S]*?\*\//g, "")));
+check("a tap strikes, and a drag does not", /const down = useRef/.test(bolt) && /if \(moved > 12\) return;/.test(bolt) && /onPointerUp=\{onUp\}/.test(bolt) && /Tap anywhere to strike lightning/.test(bolt));
+check("the aiming reticle shows where the channel will land", /className="lt-aim"/.test(bolt) && /\.lt-aim \{/.test(css3));
+check("the channel is grown upward from the tap with straight runs and kinks", /function channel\(/.test(bolt) && /a \+= \(axis - a\) \* 0\.3/.test(bolt) && /-Math\.PI \/ 2 \+ lean/.test(bolt));
 check("the sky brightens for the exposure and the flash is white only", /@keyframes ltskyflash/.test(css3) && /\.lt-flash\.on/.test(css3) && !/\.lt-flash\.warm/.test(css3));
 check("the event layer sits above the taskbar but below the saver", /\.event-layer \{ position: absolute; inset: 0; z-index: 40000/.test(css3) && /\.screensaver \{ position: absolute; inset: 0; z-index: 90000/.test(css));
 
