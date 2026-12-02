@@ -3,7 +3,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   Win, useStore, getState, setWin, openApp, closeWin, focusWin, msgBox, printDocument, children, resolvePath, pathOf, mkdir, mkfile, deleteForever, renameNode, moveNodes, copyNodes, shutdown, restart, logoff,
-  runCommand, MenuItem, FsNode, lock, workArea, mkfile as mkf, notify, view, openCP, setState, extOf, lsGet, lsSet, hibernate,
+  runCommand, MenuItem, FsNode, lock, workArea, mkfile as mkf, notify, view, openCP, setState, extOf, lsGet, lsSet, hibernate, bugCheck,
 } from "../store";
 import { APPS } from "../registry";
 import { Icon, appIcon } from "../icons";
@@ -261,7 +261,56 @@ function Graph({ data, color = "#4cff4c", max = 100, fill = true }: { data: numb
   return <canvas ref={ref} width={300} height={90} className="tm-graph" />;
 }
 
-const SYS_PROCS: [string, string, number][] = [["System Idle Process", "SYSTEM", 0], ["System", "SYSTEM", 600], ["smss.exe", "SYSTEM", 400], ["csrss.exe", "SYSTEM", 2900], ["wininit.exe", "SYSTEM", 900], ["services.exe", "SYSTEM", 4200], ["lsass.exe", "SYSTEM", 5800], ["svchost.exe", "SYSTEM", 9300], ["svchost.exe", "NETWORK SERVICE", 6700], ["dwm.exe", "User", 21400], ["explorer.exe", "User", 58200], ["audiodg.exe", "LOCAL SERVICE", 12500]];
+/**
+ * The system processes Task Manager lists, with what happens when each one is
+ * ended.
+ *
+ * On real Windows 7 most of these are protected and Task Manager refuses with
+ * "Access is denied" — but that refusal is a *bug*, not a rule to reproduce:
+ * these are exactly the processes whose termination the kernel answers with a
+ * bug check, and the object of the exercise is to see which one produces which
+ * stop code. So they are all terminable, and each one crashes the machine with
+ * the code Windows really raises:
+ *
+ *  - `smss`, `csrss`, `wininit`, `services`, `lsass` — a process the system
+ *    cannot run without. Terminating one is CRITICAL_OBJECT_TERMINATION
+ *    (`0xF4`) by definition: that is the code for "a critical process exited".
+ *  - `winlogon` — the logon process going away takes the session with it.
+ *  - `dwm` — the compositor dying is not fatal, it is a display-driver failure:
+ *    the desktop falls back to Basic and the screen stops being composited.
+ *  - `svchost`, `audiodg`, `spoolsv` — a service host is survivable; Windows
+ *    restarts or degrades. No bug check.
+ *
+ * `explorer` is not on this list at all: it is a user shell, and ending it is
+ * the one legitimate "End process" — the desktop restarts.
+ */
+type SysProc = {
+  name: string;
+  user: string;
+  mem: number;
+  /** the stop code ending it produces, or nil for a survivable process */
+  stop?: string;
+  /** a task-shaped footnote for the warning dialog */
+  why?: string;
+  /** what the shell does when it dies instead of bug-checking */
+  restart?: boolean;
+};
+
+const SYS_PROCS: SysProc[] = [
+  { name: "System Idle Process", user: "SYSTEM", mem: 0 },
+  { name: "System", user: "SYSTEM", mem: 600, stop: "0x000000F4", why: "the kernel itself" },
+  { name: "smss.exe", user: "SYSTEM", mem: 400, stop: "0x000000F4", why: "the session manager" },
+  { name: "csrss.exe", user: "SYSTEM", mem: 2900, stop: "0x000000F4", why: "the client/server subsystem" },
+  { name: "wininit.exe", user: "SYSTEM", mem: 900, stop: "0x000000F4", why: "Windows initialisation" },
+  { name: "services.exe", user: "SYSTEM", mem: 4200, stop: "0x000000F4", why: "the service control manager" },
+  { name: "lsass.exe", user: "SYSTEM", mem: 5800, stop: "0x000000F4", why: "the local security authority" },
+  { name: "winlogon.exe", user: "SYSTEM", mem: 3100, stop: "0x000000F4", why: "the logon process" },
+  { name: "svchost.exe", user: "SYSTEM", mem: 9300, why: "a service host" },
+  { name: "svchost.exe", user: "NETWORK SERVICE", mem: 6700, why: "a service host" },
+  { name: "dwm.exe", user: "User", mem: 21400, stop: "0x0000000A", why: "the desktop compositor", restart: true },
+  { name: "explorer.exe", user: "User", mem: 58200, why: "the shell", restart: true },
+  { name: "audiodg.exe", user: "LOCAL SERVICE", mem: 12500, why: "the audio device graph" },
+];
 
 export function TaskManager({ win }: { win: Win }) {
   const windows = useStore((s) => s.windows);
@@ -285,10 +334,22 @@ export function TaskManager({ win }: { win: Win }) {
   }, []);
   const apps = windows.filter((w) => !APPS[w.app].noTask && !w.closing);
   const svcState = services();
-  const procs = useMemo(() => {
+  type ProcRow = { name: string; user: string; mem: number; id: string; wins: Win[]; stop?: string; why?: string };
+  const procs: ProcRow[] = useMemo<ProcRow[]>(() => {
     const seen = new Map<string, Win[]>();
-    apps.forEach((w) => { const e = APPS[w.app].exe || w.app + ".exe"; seen.set(e, [...(seen.get(e) || []), w]); });
-    return [...SYS_PROCS.map(([n, u, m], i) => ({ name: n, user: u, mem: m, id: "s" + i, wins: [] as Win[] })), ...[...seen.entries()].map(([n, ws], i) => ({ name: n, user: s.currentUser, mem: 7000 + ws.length * 9000 + i * 1300, id: "a" + n, wins: ws })), { name: "taskmgr.exe", user: s.currentUser, mem: 6200, id: "tm", wins: [] as Win[] }];
+    apps.forEach((w) => {
+      /* Task Manager itself is listed once, from its own row below — the window
+         it is running in would otherwise give it a second entry. */
+      if (w.app === "taskmgr") return;
+      const e = APPS[w.app].exe || w.app + ".exe";
+      seen.set(e, [...(seen.get(e) || []), w]);
+    });
+    return [
+      ...SYS_PROCS.map((p, i) => ({ ...p, id: "s" + i, wins: [] as Win[] })),
+      ...[...seen.entries()].map(([n, ws], i) => ({ name: n, user: s.currentUser, mem: 7000 + ws.length * 9000 + i * 1300, id: "a" + n, wins: ws })),
+      /* Task Manager ending itself is the one process that just closes */
+      { name: "taskmgr.exe", user: s.currentUser, mem: 6200, id: "tm", wins: [] as Win[], why: "Task Manager itself" },
+    ];
   }, [apps.length, s.currentUser]); // eslint-disable-line react-hooks/exhaustive-deps
   const c = Math.round(cpu.current[59]);
   const m = Math.round(mem.current[59]);
@@ -298,8 +359,36 @@ export function TaskManager({ win }: { win: Win }) {
   const endProc = () => {
     const p = procs.find((x) => x.id === sel);
     if (!p) return;
-    if (p.wins.length) msgBox({ title: "Task Manager Warning", text: `WARNING: Terminating a process can cause undesired results including loss of data and system instability. Are you sure you want to terminate ${p.name}?`, icon: "warn", buttons: ["End process", "Cancel"], onResult: (b) => b === "End process" && p.wins.forEach((w) => closeWin(w.id, true)) });
-    else msgBox({ title: "Unable to Terminate Process", text: "The operation could not be completed.\nAccess is denied.", icon: "error" });
+    const sys = p.stop ? p : null;
+    const why = p.why;
+    const detail = sys
+      ? `WARNING: Terminating ${p.name} (${why}) will immediately stop the machine with a bug check.\n\nUnsaved work in every open program will be lost. Are you sure you want to terminate ${p.name}?`
+      : `WARNING: Terminating a process can cause undesired results including loss of data and system instability. Are you sure you want to terminate ${p.name}?`;
+    msgBox({
+      title: "Task Manager Warning",
+      text: detail,
+      icon: "warn",
+      buttons: ["End process", "Cancel"],
+      onResult: (b) => {
+        if (b !== "End process") return;
+        /* the bug check comes first: it is what the kernel does, and it takes
+           the session with it, so the window never gets to close politely */
+        if (sys?.stop) { bugCheck(sys.stop, "ntoskrnl.exe"); return; }
+        /* an app process: close its windows. A user-shell process (explorer,
+           dwm) is restarted rather than simply lost. */
+        if (p.wins.length) { p.wins.forEach((w) => closeWin(w.id, true)); return; }
+        if (p.id === "tm") { closeWin(win.id); return; }
+        if (why) {
+          msgBox({
+            title: "Task Manager",
+            text: `The process ${p.name} has been terminated.\n\n${p.name === "explorer.exe" ? "Windows is restarting the shell." : "Windows will restart the affected service automatically."}`,
+            icon: "info",
+          });
+          return;
+        }
+        msgBox({ title: "Task Manager", text: `The process ${p.name} has been terminated.`, icon: "info" });
+      },
+    });
   };
   const menus = [
     { label: "File", items: (): MenuItem[] => [{ label: "New Task (Run...)", onClick: () => openApp("run") }, { sep: true }, { label: "Exit Task Manager", onClick: () => closeWin(win.id) }] },

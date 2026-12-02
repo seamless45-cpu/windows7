@@ -53,6 +53,81 @@
 /* maximising/snapping/restoring glides the frame; dragging or resizing never does */
 .win.dragging, .win.resizing, .win.min, .win.closing { transition-property: opacity, transform, visibility; }
 .win.dragging, .win.resizing { transition-duration: 0s; }
+/* ===== the frozen frame: what actually flies =====
+   During a minimize/restore/maximize flight the window's contents are skipped
+   entirely (they keep their layout, so the frame's size is unchanged) and the
+   chrome is repainted from CSS: the Aero tint, the rim and the caption bar with
+   its three buttons. A scale of *that* is one compositor transform; a scale of
+   a live window re-rasters its whole tree every frame, which is what made the
+   flights stutter. */
+/* `content-visibility: hidden` and not `visibility: hidden`: hidden *skips
+   layout and paint* of the subtree, whereas a simply invisible subtree is still
+   laid out and rastered. The client keeps the size flex gives it either way, so
+   the frame's bounds do not change — only the work does. */
+.win.win-frozen .w-client { content-visibility: hidden; }
+.win.win-frozen .w-title > *,
+.win.win-frozen .w-btns > * { visibility: hidden !important; }
+.win.win-frozen::after { opacity: 1; }
+.win.win-frozen .w-title {
+  background: linear-gradient(rgba(255,255,255,.5), rgba(255,255,255,.06) 55%, rgba(0,0,0,.06));
+  border-radius: 5px 5px 0 0;
+}
+/* the caption's three buttons, drawn by CSS so the bar still reads correctly */
+.win.win-frozen .w-btns {
+  gap: 1px;
+  padding-right: 2px;
+  background: none;
+}
+/* the client's own surface stays painted: it is the white sheet under the
+   (skipped) app, and a frame with a hole in it would not read as a window */
+.win.win-frozen .w-client { background: #fff; }
+.win.win-frozen.frameless .w-client { background: transparent; }
+/* The Aero shadow is six stacked layers, one of them a 44 px blur. A blurred
+   shadow costs a re-raster *per scale factor*, which is why coming down from
+   maximised (1280 → 720 px, a 0.56 × scale) was the slowest flight of all: the
+   blur was being recomputed for the new scale on every frame. The flight uses
+   one cheap shadow instead — visually the same silhouette — and the full Aero
+   shadow is back the moment it lands. !important because `.win.active`'s
+   six-layer shadow is more specific than `.win.win-frozen`. */
+.win.win-frozen,
+.win.win-frozen.active,
+.win.win-frozen.inactive {
+  box-shadow: 0 0 0 1px rgba(0,0,0,.6), inset 0 0 0 1px rgba(255,255,255,.55), 0 10px 22px rgba(0,0,0,.42) !important;
+}
+/* While a flight is running the *transform* belongs to the Web Animation, so
+   the frame must not also carry a CSS transform transition — two timelines
+   fighting over the same property was costing a frame on the way back down.
+   Opacity keeps its transition (minimize fades out over the same 250 ms). */
+.win.changing { transition-property: opacity, visibility; }
+/* the two gradient overlays are full-frame multi-stop paints; skipped while flying */
+.win.win-frozen::before, .win.win-frozen::after { opacity: 0 !important; }
+/* minimize (a live button already in the tree, so its real width is used) ... */
+.win.win-frozen .w-btns .cmin {
+  visibility: visible !important;
+  border: 1px solid rgba(35,45,65,.8);
+  border-top-color: rgba(35,45,65,.35);
+  border-radius: 3px;
+  background:
+    linear-gradient(transparent 56%, #24374f 56% 68%, transparent 68%) 3px 0 / 9px 100% no-repeat,
+    linear-gradient(#e8f0f9 0, #c0cfe5 46%, #a0b6d6 50%, #c4d8f0 100%);
+  box-shadow: inset 0 0 0 1px rgba(255,255,255,.55);
+}
+/* ... and the close button at the end of the row, with its X */
+.win.win-frozen .w-btns::after {
+  content: "";
+  order: 9;
+  width: 17px; height: 19px; margin-left: 1px;
+  border: 1px solid rgba(35,45,65,.8);
+  border-top-color: rgba(35,45,65,.35);
+  border-radius: 3px;
+  background:
+    linear-gradient(45deg, transparent 44%, #8f1c1c 44% 56%, transparent 56%),
+    linear-gradient(-45deg, transparent 44%, #8f1c1c 44% 56%, transparent 56%),
+    linear-gradient(#f6d3d3 0, #e08a8a 46%, #cf6666 50%, #f0c4c4 100%);
+  box-shadow: inset 0 0 0 1px rgba(255,255,255,.55);
+}
+.win.win-frozen .cb svg { visibility: hidden; }
+
 /* Aero's DWM animations are linear (no easing curve) and 250 ms long. */
 .win.changing { will-change: transform; }
 .glass .win { backdrop-filter: blur(9px) saturate(1.4); -webkit-backdrop-filter: blur(9px) saturate(1.4); }
@@ -405,14 +480,19 @@
 /* 424 x 540 px at 100%, but StartMenu.tsx sizes the panel from the emulated
    work area (so a short or narrow screen shortens it rather than clipping it)
    and shrinks the whole panel through --sm-scale when even that does not fit. */
-.start-menu { position: absolute; z-index: 10003; width: 424px; height: 540px; max-width: 100%; max-height: 100%; display: flex; padding: 6px; border-radius: 9px; background: rgba(var(--gc), .6); box-shadow: 0 0 0 1px rgba(0,0,0,.65), inset 0 0 0 1px rgba(255,255,255,.55), 0 10px 28px rgba(0,0,0,.6); visibility: hidden; opacity: 0; transform: translateY(22px) scale(calc(.985 * var(--sm-scale, 1))); transform-origin: bottom left; transition: opacity .2s cubic-bezier(.2,.7,.3,1), transform .2s cubic-bezier(.2,.7,.3,1), visibility 0s .2s; }
+/* The Start menu does not animate. It is a 424 x 540 panel with backdrop
+   glass, a 28 px shadow and a 400-item tree inside it: fading and sliding it
+   costs a full re-raster of all of that on every frame of the transition, which
+   is exactly the hitch that made opening Start feel sluggish. It is simply
+   there, and simply gone. */
+.start-menu { position: absolute; z-index: 10003; width: 424px; height: 540px; max-width: 100%; max-height: 100%; display: flex; padding: 6px; border-radius: 9px; background: rgba(var(--gc), .6); box-shadow: 0 0 0 1px rgba(0,0,0,.65), inset 0 0 0 1px rgba(255,255,255,.55), 0 10px 28px rgba(0,0,0,.6); visibility: hidden; opacity: 0; transform: scale(calc(.985 * var(--sm-scale, 1))); transform-origin: bottom left; transition: none; }
 .glass .start-menu { backdrop-filter: blur(12px) saturate(1.4); -webkit-backdrop-filter: blur(12px) saturate(1.4); will-change: transform, opacity; }
 /* Drop backdrop-filter blur while the Start menu is animating open so the
    compositor doesn't re-blur the background every frame of the transition. */
 .start-menu.open { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }
 .noglass .start-menu { background: linear-gradient(#5f8fd0, #3a68a8); }
 .start-menu.tb-top { transform-origin: top left; }
-.start-menu.open { visibility: visible; opacity: 1; transform: scale(var(--sm-scale, 1)); transition-delay: 0s; }
+.start-menu.open { visibility: visible; opacity: 1; transform: scale(var(--sm-scale, 1)); }
 /* the Start orb stays lit while its menu is open, as on Windows 7 */
 .orb.on { filter: brightness(1.18) saturate(1.15); }
 .start-menu::before { content: ""; position: absolute; inset: 0; border-radius: 9px; pointer-events: none; background: linear-gradient(115deg, rgba(255,255,255,.35), rgba(255,255,255,.05) 40%, rgba(255,255,255,0) 41%, rgba(255,255,255,.12) 70%, rgba(255,255,255,0)); }
@@ -919,7 +999,9 @@ textarea.w7input { height: auto; padding: 3px; }
 .sm-left { transition: box-shadow .13s ease-out; }
 /* Windows 7 shades the results pane while a search is active. */
 .sm-left.searching .sm-list { background: #f5f8fc; }
-.sm-results, .sm-none { animation: fadein .14s ease-out both; }
+/* the results pane swaps instantly: a 140 ms fade over every match row is the
+   other half of the Start menu's jank */
+.sm-results, .sm-none { animation: none; }
 
 /* Window buttons light up individually, and pressed buttons sink. */
 .cb { transition: background-color .1s ease-out, box-shadow .1s ease-out, filter .1s ease-out; }

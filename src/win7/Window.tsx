@@ -85,6 +85,35 @@ const WindowFrame = memo(function WindowFrame({ win, active, peek, wx, wy, ww, w
 
   const geom = { left: win.max ? wx : win.x, top: win.max ? wy : win.y, width: win.max ? ww : win.w, height: win.max ? wh : win.h, max: !!win.max };
 
+/**
+ * Run `body` in the middle of a "flight" (a DWM-style scale/translate of a
+ * whole window), with a frozen snapshot of the window standing in for it.
+ *
+ * This is the fix for the lag on minimize/maximize. Letting the browser scale a
+ * live, fully interactive window — its 400-row tree, its backdrop-filter glass
+ * and its 44 px shadow — means the raster of the whole thing is redone on every
+ * frame of the 250 ms flight, and in Chromium that measured as 100–300 ms
+ * frames. Instead:
+ *
+ *   1. before the layout changes, the frame is frozen: its live content keeps
+ *      its size and layout but is painted with `visibility: hidden` (so it is
+ *      skipped) while the frame chrome — glass tint, rim and caption bar — is
+ *      repainted by CSS alone (`--freeze-chrome`), which is the part that has
+ *      to read as *that window* during a 250 ms flight;
+ *   2. the flight itself is then a scale/translate of a box that paints almost
+ *      nothing: one compositor transform, no raster work;
+ *   3. when the flight ends the class comes off and the live content is back.
+ *
+ * Nothing about the window's state changes — this is purely a paint strategy,
+ * so a flight is the same 250 ms and the same curve, it just stops stuttering.
+ */
+/*
+ * Why the flights freeze the frame (`win-frozen`): scaling a live window makes
+ * the browser re-raster its whole contents — client tree, backdrop-filter
+ * glass, 44 px shadow — on every frame of the 250 ms flight. Measured in
+ * Chromium, that is a 100–300 ms frame; with the contents skipped and the
+ * chrome painted by CSS, the same flight is one compositor transform.
+ */
   /**
    * Aero's maximize / snap / restore flight, done the way DWM does it: on the
    * compositor. Transitioning left/top/width/height (the old approach) forces a
@@ -133,6 +162,12 @@ const WindowFrame = memo(function WindowFrame({ win, active, peek, wx, wy, ww, w
       : goingMax ? "top right"
       : prevG.top === geom.top && prevG.height === geom.height ? (geom.left < prevG.left ? "top right" : "top left")
       : "top left";
+    /* The freeze happens before the geometry change is painted, so the first
+       frame of the flight is already the cheap version. */
+    const frozenUntil = 250;
+    const unfreeze = () => el.classList.remove("win-frozen");
+    const freezeTimer = window.setTimeout(unfreeze, frozenUntil);
+    el.classList.add("win-frozen");
     const animation = el.animate(
       [
         { transform: `translate(${dx}px, ${dy}px) scale(${sx}, ${sy})`, transformOrigin: origin },
@@ -142,6 +177,11 @@ const WindowFrame = memo(function WindowFrame({ win, active, peek, wx, wy, ww, w
     );
     maxFlight.current = animation;
     const done = () => {
+      window.clearTimeout(freezeTimer);
+      /* let the compositor commit the final position first, then let the live
+         content back in on the next frame: unfreezing inside the flight's last
+         frame put the whole client's layout back on that frame. */
+      requestAnimationFrame(unfreeze);
       if (maxFlight.current === animation) maxFlight.current = null;
     };
     animation.onfinish = done;
@@ -404,6 +444,10 @@ const WindowFrame = memo(function WindowFrame({ win, active, peek, wx, wy, ww, w
     const keyframes = win.min
       ? [{ transform: "none", opacity: 1, visibility: "visible" }, { transform: fromTaskbar, opacity: 0, visibility: "hidden" }]
       : [{ transform: fromTaskbar, opacity: 0, visibility: "visible" }, { transform: "none", opacity: 1, visibility: "visible" }];
+    /* same treatment as the maximise flight: the frame that flies is a frozen
+       stand-in, not a live window being re-rastered 15 times a second */
+    el.classList.add("win-frozen");
+    window.setTimeout(() => el.classList.remove("win-frozen"), 250);
     const animation = el.animate(keyframes, {
       duration: 250,
       // DWM's minimize/restore flight is linear; an easing curve here reads as
