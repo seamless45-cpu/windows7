@@ -215,7 +215,7 @@ check("the active Aero frame has a coloured glow and a bright rim", /\.win\.acti
 check("the inactive Aero frame drops to a faint tint", /\.win\.inactive \{ background: rgba\(var\(--gc\), calc\(var\(--ga\) \* \.34\)\)/.test(css));
 check("the Aero caption text keeps its glow", /\.win\.active \.w-title-text \{[\s\S]{0,220}0 0 17px rgba\(255,255,255,\.6\)/.test(css));
 check("jump lists use the Aero glass panel and section rules", /\.jl-sec \{[\s\S]{0,200}border-top: 1px solid #dfe7f1/.test(css2) && /\.jl-item:hover \{[\s\S]{0,160}box-shadow: inset 0 0 0 1px rgba\(255,255,255,\.85\)/.test(css2));
-check("windows open over 225 ms and close over 155 ms, both linear in DWM's terms", /animation: winopen \.225s/.test(css) && /\.win\.closing \{[^}]*\.155s/.test(css));
+check("windows open over 225 ms and close over 155 ms (DWM projections)", /const OPEN_MS = 225;/.test(await src("src/win7/Window.tsx")) && /const CLOSE_MS = 155;/.test(await src("src/win7/Window.tsx")));
 check("the secure-desktop fade is linear each way", /\.fade-black\.out \{ animation: fadeto \.26s linear/.test(css) && /\.fade-black\.in \{ animation: fadefrom \.3s linear/.test(css));
 check("the caption lights up just after the frame", /\.win \.w-title, \.win \.w-btns \{ animation: captionin \.26s linear \.04s both/.test(css));
 
@@ -303,7 +303,7 @@ check("the event layer sits above the taskbar but below the saver", /\.event-lay
 const win = await src("src/win7/Window.tsx");
 const tb = await src("src/win7/Taskbar.tsx");
 check("maximize/restore anchors the Aero edge instead of the centre", /prevG\.max && !geom\.max \? "top right"/.test(win) && /transformOrigin: origin/.test(win));
-check("close dissolves toward the pressed caption button", /closeAnchor\.current\?\.getBoundingClientRect/.test(win) && /setCloseAnchor\(e\.currentTarget\)/.test(win) && /duration: 155/.test(win));
+check("close dissolves toward the pressed caption button", /closeAnchor\.current\?\.getBoundingClientRect/.test(await src("src/win7/Window.tsx")) && /setCloseAnchor\(e\.currentTarget\)/.test(await src("src/win7/Window.tsx")));
 check("the taskbar has no animations except the balloon", /\.taskbar \{[^}]*transition: none/.test(css) && /\.tb-btn \{[^}]*transition: none/.test(css) && /\.flyout \{[^}]*animation: none/.test(css) && /\.jumplist \{ animation: none/.test(css.replace(/\n/g, " ")) && /\.thumbs \{[^}]*animation: none/.test(css.replace(/\n/g, " ")) && /\.balloon \{[^}]*animation: balloonin/.test(css));
 check("the balloon is a Win 7 speech bubble, not a yellow box", /\.balloon \{[\s\S]{0,400}border: 1px solid #8b8b8b/.test(css) && /\.balloon-tail/.test(css) && /className=\{`balloon ball-\$\{pos\}/.test(tb));
 check("the balloon rises 250 ms, dwells 9 s and fades out over 300 ms", /@keyframes balloonin \{ from \{ opacity: 0; transform: translateY\(8px\)/.test(css) && /dismiss, 9000\)/.test(tb) && /animation: balloonout \.3s/.test(css));
@@ -392,6 +392,100 @@ check(
   "a survivable service host is not a bug check",
   /name: "svchost\.exe", user: "SYSTEM", mem: 9300, why: "a service host" \}/.test(tmsrc) &&
     /name: "explorer\.exe"[^}]*why: "the shell"/.test(tmsrc)
+);
+
+/* ------------------------------------- DWM's real open/close, and no invented waits */
+const storeSrc = await src("src/win7/store.ts");
+const tbSrc = await src("src/win7/Taskbar.tsx");
+check(
+  "the open is a DWM projection, not a scale-from-85% fade",
+  /const aeroStep = \(t: number, open: boolean, h: number\)/.test(winSrc) &&
+    /const ease = open \? Math\.sqrt\(p\) : 1 - Math\.sqrt\(1 - p\)/.test(winSrc) &&
+    /perspective\(\$\{depth\.toFixed\(1\)\}px\)/.test(winSrc) &&
+    /rotateX\(\$\{pitch\.toFixed\(3\)\}deg\)/.test(winSrc) &&
+    !/animation: winopen/.test(css) && !/@keyframes winopen/.test(css)
+);
+check(
+  "open starts pitched +5° from 0.1 frame-heights back, and settles flat",
+  /const pitch = open \? inv \* 5 : ease \* -5;/.test(winSrc) &&
+    /const z = open \? inv \* 0\.1 : 0;/.test(winSrc) &&
+    /const dy = open \? inv \* -0\.017 : 0;/.test(winSrc) &&
+    /opacity: open \? ease : 1 - p/.test(winSrc)
+);
+check(
+  "close is shorter than open, tilts the other way and fades linearly",
+  /const OPEN_MS = 225;/.test(winSrc) && /const CLOSE_MS = 155;/.test(winSrc) &&
+    /const yaw = open \? 0 : ease \* -2;/.test(winSrc) &&
+    /duration: CLOSE_MS, easing: "linear", fill: "forwards"/.test(winSrc)
+);
+check(
+  "open hinges on the middle of the frame, close on its bottom edge",
+  /transformOrigin: "50% 50%"/.test(winSrc) &&
+    /const hinge = `\$\{ox\.toFixed\(1\)\}% 100%`/.test(winSrc) &&
+    /transformOrigin: "50% 50%"/.test(winSrc)
+);
+check(
+  "closing is exactly one animation — no CSS transition racing the Web Animation",
+  !/\.win\.closing \{[^}]*transition: opacity \.155s/.test(css) &&
+    !/\.win\.closing \{[^}]*transform: scale\(\.92\)/.test(css) &&
+    /\.win\.closing \{ pointer-events: none; will-change: transform, opacity/.test(css)
+);
+check(
+  "the close tears the window down on the 155 ms animation, not a padded 300",
+  /export const CLOSE_MS = 155;/.test(storeSrc) && /\}, CLOSE_MS\);/.test(storeSrc) &&
+    !/\}, 300\);/.test(storeSrc)
+);
+check(
+  "open and close project a painted window instead of freezing a blank one",
+  /duration: OPEN_MS, easing: "linear", fill: "backwards"/.test(winSrc) &&
+    /duration: CLOSE_MS, easing: "linear", fill: "forwards"/.test(winSrc) &&
+    !/classList\.add\("win-frozen"\)[\s\S]{0,120}aeroStep/.test(winSrc) &&
+    /the open's projection is/.test(winSrc)
+);
+check(
+  "minimize folds into the taskbar button the way DWM does it",
+  /const finalW = bw \* 0\.6;/.test(winSrc) &&
+    /const top = br \? br\.top - finalH/.test(winSrc) &&
+    /rotateX\(\$\{\(v1 \* -5\)/.test(winSrc) &&
+    /rotateY\(\$\{\(v1 \* -8\)/.test(winSrc) &&
+    /rotateZ\(\$\{\(v1 \* -1\)/.test(winSrc) &&
+    /cv \* 0\.85/.test(winSrc) &&
+    /transformOrigin: "50% 100%"/.test(winSrc)
+);
+check(
+  "minimize and restore are generated from DWM's curve, not two endpoints",
+  /const cv = restoring \? 1 - Math\.sqrt\(1 - p2\) : 1 - p2;/.test(winSrc) &&
+    /keyframes\.push\(\{ \.\.\.minStep\(i \/ STEPS, !win\.min\), offset: i \/ STEPS \}\)/.test(winSrc) &&
+    /keyframes\[keyframes\.length - 1\]\.opacity = 1/.test(winSrc)
+);
+check(
+  "a taskbar thumbnail appears on hover with no hover-intent timer",
+  !/hover \? 0 : 380/.test(tbSrc) && !/showT\.current/.test(tbSrc) &&
+    /if \(g\.wins\.length\) setHover\(\{ key: g\.key, rect: el\.getBoundingClientRect\(\) \}\);/.test(tbSrc)
+);
+check(
+  "peeking a specific thumbnail is immediate, the whole desktop still dwells",
+  /if \(tb\.peek\) setState\(\{ peek: w\.id \}\)/.test(tbSrc) &&
+    /const PEEK_DELAY_MS = 400;/.test(tbSrc) &&
+    !/setState\(\{ peek: w\.id \}\), 350\)/.test(tbSrc)
+);
+check(
+  "a ?app= deep link opens its program immediately",
+  /\n    openApp\(app\);/.test(await src("src/win7/Shell.tsx")) &&
+    !/openApp\(app\), 260\)/.test(await src("src/win7/Shell.tsx"))
+);
+check(
+  "the Display Settings countdown does not start after a made-up pause",
+  !/setSettings\(\{ resolution: res, dpi \}\);[\s\S]{0,200}setTimeout\(/.test(await src("src/win7/apps/ControlPanel.tsx"))
+);
+check(
+  "changing the sound scheme plays the new sting at once",
+  /playSys\("default"\);\n    preload\(\);/.test(storeSrc) &&
+    !/setTimeout\(\(\) => playSys\("default"\), 120\)/.test(storeSrc)
+);
+check(
+  "Run launches without waiting for its own dialog to close",
+  !/closeWin\(win\.id, true\);\n    setTimeout\(\(\) => runCommand/.test(await src("src/win7/dialogs.tsx"))
 );
 
 console.log(failures ? `\n${failures} check(s) failed` : "\nall checks passed");

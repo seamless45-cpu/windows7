@@ -640,7 +640,9 @@ export function StickyNotes({ win }: { win: Win }) {
     const open = getState().windows.filter((w) => w.app === "sticky" && w.id !== win.id).map((w) => w.props?.noteId);
     const free = win.props.fresh ? [] : Object.keys(notes).filter((k) => !open.includes(k));
     if (free.length) {
-      free.slice(1).forEach((k) => setTimeout(() => openApp("sticky", { noteId: k }), 50));
+      /* every note you had open comes back at once: Windows restores a sticky
+         session as one gesture, and 50 ms apart was a visible staircase */
+      free.slice(1).forEach((k) => openApp("sticky", { noteId: k }));
       return free[0];
     }
     const nid = uid();

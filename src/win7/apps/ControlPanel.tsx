@@ -768,7 +768,11 @@ function Display() {
   const apply = () => {
     const old = { resolution: s.resolution, dpi: s.dpi };
     setSettings({ resolution: res, dpi });
-    setTimeout(() => msgBox({ title: "Display Settings", text: "Do you want to keep these display settings?\nReverting to previous display settings in 15 seconds.", icon: "question", buttons: ["Keep changes", "Revert"], onResult: (b) => b === "Revert" && setSettings(old) }), 400);
+    /* Windows asks "keep these settings?" immediately: the countdown is the
+       point, and every millisecond spent before the dialog appears is a
+       millisecond off the user's 15. The 400 ms pause here was waiting for
+       nothing. */
+    msgBox({ title: "Display Settings", text: "Do you want to keep these display settings?\nReverting to previous display settings in 15 seconds.", icon: "question", buttons: ["Keep changes", "Revert"], onResult: (b) => b === "Revert" && setSettings(old) });
   };
   return (
     <div>

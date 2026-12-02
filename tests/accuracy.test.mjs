@@ -156,8 +156,12 @@ check("the notification area is a 24 x 22 well with 16 px icons", /\.tray-ico \{
 /* --------------------------------------------------- Win 7 full animations */
 // DWM's documented durations: open 225, close 155, minimize/restore 250,
 // linear (no easing) for the minimize/maximize flight, 60 fps.
-check("windows open over 225 ms", /animation: winopen \.225s/.test(css));
-check("windows close over 155 ms", /\.win\.closing \{[^}]*transition: opacity \.155s/.test(css));
+// The open and close are 3D projections driven from Window.tsx (`aeroStep`),
+// not CSS keyframes/transitions, so the durations live in one place and the
+// teardown in the store uses the same close constant.
+check("windows open over 225 ms (DWM projection)", /const OPEN_MS = 225;/.test(win) && /duration: OPEN_MS/.test(win));
+check("windows close over 155 ms (DWM projection)", /const CLOSE_MS = 155;/.test(win) && /duration: CLOSE_MS/.test(win));
+check("the close removes the frame on the same 155 ms, not a padded delay", /export const CLOSE_MS = 155;/.test(await src("src/win7/store.ts")) && /\}, CLOSE_MS\);/.test(await src("src/win7/store.ts")));
 check("minimize/restore is 250 ms", /duration: 250,/.test(win));
 check("maximize/restore is 250 ms and linear", /animateChange\(id, 250\)/.test(await src("src/win7/store.ts")) && /\{ duration: 250, easing: "linear" \}/.test(win));
 check("the minimize flight is linear, as DWM flies it", /easing: "linear",/.test(win));
