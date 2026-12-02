@@ -109,10 +109,28 @@ export function FrameViewer({ win }: { win: Win }) {
     lsSet(LS_RECENT, next);
   };
 
+  /* a small history model, so Back and Forward behave like the real browser's */
+  const [hist, setHist] = useState<string[]>([]);
+  const [fwd, setFwd] = useState<string[]>([]);
+  const back = () => {
+    if (!hist.length) return;
+    const prev = hist[hist.length - 1];
+    setHist(hist.slice(0, -1));
+    if (loaded) setFwd([loaded, ...fwd].slice(0, 40));
+    setUrl(prev); setDraft(prev); setLoaded(prev); setNonce((n) => n + 1); setShowPanel(null);
+  };
+  const forward = () => {
+    if (!fwd.length) return;
+    const next = fwd[0];
+    setFwd(fwd.slice(1));
+    if (loaded) setHist([...hist, loaded].slice(-40));
+    setUrl(next); setDraft(next); setLoaded(next); setNonce((n) => n + 1); setShowPanel(null);
+  };
+
   const go = (raw: string) => {
     const u = frameUrl(raw);
     if (!u) return;
-    setUrl(u);
+    if (loaded && loaded !== u) { setHist([...hist, loaded].slice(-40)); setFwd([]); }
     setDraft(u);
     setLoaded(u);
     setNonce((n) => n + 1);
@@ -164,15 +182,24 @@ export function FrameViewer({ win }: { win: Win }) {
     <div className="fv" tabIndex={0} onKeyDown={key}>
       <div className="fv-bar">
         <div className="fv-nav">
+          <button className="fv-btn fv-cmd" title="Back" disabled={!hist.length} onClick={back}>
+            <svg width="12" height="12" viewBox="0 0 12 12"><path d="M7.5 2.2 3.7 6l3.8 3.8" fill="none" stroke="#1b5c8f" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" /></svg>
+            Back
+          </button>
+          <button className="fv-btn fv-cmd" title="Forward" disabled={!fwd.length} onClick={forward}>
+            <svg width="12" height="12" viewBox="0 0 12 12"><path d="M4.5 2.2 8.3 6l-3.8 3.8" fill="none" stroke="#1b5c8f" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" /></svg>
+            Forward
+          </button>
           <button className="fv-btn" title="Back to the start page" disabled={!loaded} onClick={() => { setLoaded(""); setUrl(""); setDraft(""); }}>
             <svg width="14" height="14" viewBox="0 0 16 16"><path d="M10 2L4 8l6 6" stroke="#0b3d6b" strokeWidth="2.4" fill="none" strokeLinejoin="round" /></svg>
           </button>
-          <button className="fv-btn" title="Reload (F5)" disabled={!loaded} onClick={reload}>
-            <svg width="14" height="14" viewBox="0 0 16 16"><path d="M13 8a5 5 0 1 1-1.6-3.7" stroke="#0b3d6b" strokeWidth="2.2" fill="none" strokeLinecap="round" /><path d="M13 1.6V5h-3.4" stroke="#0b3d6b" strokeWidth="2.2" fill="none" strokeLinecap="round" strokeLinejoin="round" /></svg>
-          </button>
         </div>
         <div className="fv-addr">
-          <Icon name="globe" size={16} />
+          <span className="fv-crumb" title={loaded || "Address"}>
+            <Icon name={loaded ? "globe" : "globe"} size={15} />
+            <span className="fv-crumb-host">{loaded ? hostOf(loaded) : "Address"}</span>
+            {loaded && <span className="fv-crumb-path">{(() => { try { const u = new URL(loaded); return (u.pathname === "/" ? "" : u.pathname) + (u.search || ""); } catch { return ""; } })()}</span>}
+          </span>
           <input
             ref={addr}
             value={draft}
@@ -188,14 +215,19 @@ export function FrameViewer({ win }: { win: Win }) {
             }}
             onFocus={(e) => e.currentTarget.select()}
           />
-          <button className="fv-go" title="Go (Enter)" onClick={() => go(draft)}>Go</button>
+          <button className="fv-go" title="Go (Enter)" onClick={() => go(draft)} aria-label="Go">
+            <svg width="14" height="14" viewBox="0 0 16 16"><path d="M3 8h9M8.5 4.2 12.6 8l-4.1 3.8" fill="none" stroke="#1e6da8" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" /></svg>
+          </button>
+          <button className="fv-go fv-refresh" title="Refresh" disabled={!loaded} onClick={() => reload()} aria-label="Refresh">
+            <svg width="13" height="13" viewBox="0 0 16 16"><path d="M13 8a5 5 0 1 1-1.6-3.7" fill="none" stroke="#1e6da8" strokeWidth="1.7" strokeLinecap="round" /><path d="M13.2 1.6v3.4H9.8" fill="none" stroke="#1e6da8" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" /></svg>
+          </button>
         </div>
         <button className="fv-btn star" title={loaded && books.includes(loaded) ? "Already saved" : "Save this address"} disabled={!loaded || books.includes(loaded)} onClick={save}>
           <svg width="15" height="15" viewBox="0 0 16 16"><path d="M8 1.6l2 4.1 4.5.6-3.3 3.2.8 4.5L8 11.9l-4 2.1.8-4.5L1.5 6.3 6 5.7z" fill={loaded && books.includes(loaded) ? "#f0b323" : "none"} stroke="#7a6207" strokeWidth="1.2" strokeLinejoin="round" /></svg>
         </button>
         <button className={"fv-btn" + (showPanel === "saved" ? " on" : "")} title="Saved addresses" onClick={() => setShowPanel(showPanel === "saved" ? null : "saved")}>Saved</button>
         <button className={"fv-btn" + (showPanel === "recent" ? " on" : "")} title="Recent addresses" onClick={() => setShowPanel(showPanel === "recent" ? null : "recent")}>Recent</button>
-        <button className="fv-btn" title="Open in a real browser tab" disabled={!loaded} onClick={() => openExternal(loaded || url)}>External</button>
+        <button className="fv-btn fv-cmd" title="Open in a real browser tab" disabled={!loaded} onClick={() => openExternal(loaded || url)}>External</button>
       </div>
 
       {showPanel && (

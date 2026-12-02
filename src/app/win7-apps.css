@@ -1896,6 +1896,21 @@ body.col-resize { cursor: col-resize; }
 .fv-empty { padding: 8px 6px; color: #7b8899; font-style: italic; }
 .fv-stage { flex: 1; min-height: 0; display: flex; flex-direction: column; position: relative; }
 .fv-frame { flex: 1; width: 100%; min-height: 0; border: none; background: #fff; }
+/* IE8-on-Windows-7 chrome: a command bar of labelled glass buttons, and an
+   address band that shows the host and the path as separate breadcrumbs (the
+   real address bar splits them, and clicking a crumb goes to that level). */
+.fv-bar { gap: 7px; padding: 6px 9px; }
+.fv-cmd { gap: 5px; padding: 0 9px 0 6px; }
+.fv-addr { gap: 0; padding: 0 2px 0 0; }
+.fv-crumb {
+  flex: none; display: flex; align-items: center; gap: 5px; height: 22px; max-width: 42%;
+  padding: 0 8px 0 6px; border-right: 1px solid #cfdbe8; border-radius: 2px 0 0 2px;
+  background: linear-gradient(#f7fbff, #e8f1fa); color: #17395c; font-size: 11.5px; white-space: nowrap;
+}
+.fv-crumb-host { font-weight: 600; }
+.fv-crumb-path { color: #5a6f85; overflow: hidden; text-overflow: ellipsis; }
+.fv-go { display: inline-flex; align-items: center; justify-content: center; min-width: 26px; padding: 0 5px; }
+.fv-refresh { margin-left: 3px; }
 .fv-status { flex: none; display: flex; align-items: center; gap: 12px; padding: 3px 9px; font-size: 11px; color: #44586e; background: linear-gradient(#f7fafd, #e6eef7); border-top: 1px solid #b9c9da; }
 .fv-wait { color: #7b6a20; }
 .fv-link { border: 0; background: transparent; padding: 0; font-size: 11px; color: #0a5bb5; }
@@ -2477,46 +2492,56 @@ body.col-resize { cursor: col-resize; }
 /* The storm. This is the ONLY element that shakes, and it is promoted to its
    own compositor layer with translate3d + will-change, so a strike costs one
    transform per frame — no layout, no repaint of the photos inside it. */
+/* The storm layer. This is the ONLY element that shakes, and it is promoted to
+   its own compositor layer with translate3d + will-change, so a strike costs one
+   transform per frame — no layout, no repaint of anything inside it. */
 .lt-world { position: absolute; inset: -6%; will-change: transform; transform: translate3d(0,0,0); backface-visibility: hidden; contain: paint; }
-/* the sky photograph the storm is currently standing on */
-.lt-sky { position: absolute; inset: 0; background-size: cover; background-position: center 62%; filter: brightness(.72) saturate(1.05); }
-.lt-sky::after { /* the whole sky lights up for a frame when a bolt lands */ content: ""; position: absolute; inset: 0; background: radial-gradient(ellipse 60% 50% at 50% 40%, rgba(190,215,255,.22), transparent 70%); }
-/* the bolt: one of the real photographs, positioned so its own touchdown sits
-   on the tap point and softened into the sky by a mask. Screen blending means
-   only the bright channel and its glow are added to the storm. */
-.lt-bolt {
-  position: absolute; pointer-events: none; user-select: none;
-  mix-blend-mode: screen;
-  filter: brightness(1.45) contrast(1.18) saturate(.8);
-  animation: ltstrike .62s steps(1, end) forwards;
-  will-change: opacity;
+/* The storm sky: no photograph. A layered gradient stands in for cloud, with
+   heavy banding so it reads as a lit thunderhead rather than a flat fill. */
+.lt-sky {
+  position: absolute; inset: 0;
+  background:
+    radial-gradient(ellipse 120% 55% at 50% 108%, #12203a 0%, #0b1526 45%, transparent 72%),
+    radial-gradient(ellipse 80% 45% at 22% 22%, #1b2b45 0%, transparent 62%),
+    radial-gradient(ellipse 90% 50% at 78% 12%, #22314c 0%, transparent 60%),
+    linear-gradient(180deg, #05080f 0%, #0a1220 42%, #101c31 76%, #16243c 100%);
 }
-/* the return stroke: bright, then a restrike, then the afterglow dies away */
-@keyframes ltstrike {
-  0%   { opacity: 0; }
-  4%   { opacity: 1; }
-  9%   { opacity: .3; }
-  14%  { opacity: .96; }
-  20%  { opacity: .38; }
-  30%  { opacity: .82; }
-  48%  { opacity: .24; }
-  100% { opacity: 0; }
+/* the cloud deck: three soft bands, offset, so the sky has structure without a
+   single pixel of image data */
+.lt-sky::before {
+  content: ""; position: absolute; inset: 0; opacity: .5; mix-blend-mode: screen;
+  background:
+    radial-gradient(ellipse 55% 18% at 30% 26%, rgba(150,175,210,.14), transparent 70%),
+    radial-gradient(ellipse 62% 14% at 68% 44%, rgba(140,168,205,.11), transparent 70%),
+    radial-gradient(ellipse 48% 12% at 46% 63%, rgba(130,158,196,.08), transparent 72%);
 }
-/* the light the bolt throws on the clouds around it */
-.lt-glow {
-  position: absolute; width: 70vmax; height: 70vmax; pointer-events: none;
-  transform: translate(-50%, -60%);
-  background: radial-gradient(circle, rgba(200,220,255,calc(.55 * var(--i, 1))) 0%, rgba(150,180,255,.22) 22%, rgba(110,150,230,.08) 45%, transparent 70%);
-  animation: ltglow .55s ease-out forwards;
-  mix-blend-mode: screen;
+/* the channel: a hairline, and nothing else. There is deliberately no bloom,
+   blur or drop-shadow on the stroke — a photographed return stroke is a line,
+   and any halo around it comes from the exposure flash, not from the channel. */
+.lt-channel-wrap { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.lt-channel {
+  fill: none; stroke: #dfeaff; stroke-width: 1.15; stroke-linecap: round; stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+  shape-rendering: geometricPrecision;
 }
-.lt-glow.warm { background: radial-gradient(circle, rgba(255,232,200,calc(.6 * var(--i, 1))) 0%, rgba(255,200,150,.22) 22%, rgba(200,140,110,.08) 45%, transparent 70%); }
-@keyframes ltglow { from { opacity: .95; transform: translate(-50%, -60%) scale(.85); } to { opacity: 0; transform: translate(-50%, -60%) scale(1.25); } }
-.lt-vignette { position: absolute; inset: 0; pointer-events: none; background: radial-gradient(ellipse 80% 70% at 50% 45%, transparent 40%, rgba(0,0,0,.55) 100%); }
-/* the exposure flash over the whole screen */
-.lt-flash { position: absolute; inset: 0; pointer-events: none; background: #dfe9ff; mix-blend-mode: screen; animation: ltflash .42s ease-out forwards; }
-.lt-flash.warm { background: #ffe6c8; }
-@keyframes ltflash { from { opacity: .55; } to { opacity: 0; } }
+/* the short bright core the return stroke has while the current is at its peak;
+   it is a second copy of the same path, thinner and whiter, not a glow */
+.lt-core {
+  fill: none; stroke: #fff; stroke-width: .55; stroke-linecap: round; stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+  shape-rendering: geometricPrecision;
+}
+.lt-sky::after { /* the whole sky brightens for an instant when a channel lands */
+  content: ""; position: absolute; inset: 0;
+  background: radial-gradient(ellipse 70% 55% at 50% 45%, rgba(190,215,255,.16), transparent 72%);
+  animation: ltskyflash .42s ease-out forwards;
+}
+@keyframes ltskyflash { from { opacity: 1; } to { opacity: 0; } }
+.lt-vignette { position: absolute; inset: 0; pointer-events: none; background: radial-gradient(ellipse 80% 70% at 50% 45%, transparent 40%, rgba(0,0,0,.5) 100%); }
+/* the exposure: one full-screen flash, no colour tint, gone in 420 ms */
+.lt-flash { position: absolute; inset: 0; pointer-events: none; background: #e8efff; mix-blend-mode: screen; opacity: 0; }
+.lt-flash.on { animation: ltflash .42s ease-out forwards; }
+@keyframes ltflash { from { opacity: .5; } to { opacity: 0; } }
 
 /* ---- the bubbles: Aero glass, and they never shake ---- */
 .lt-bubble {

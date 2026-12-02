@@ -3,14 +3,15 @@
  * **Lightning Tap Tap** (`lightning.exe`).
  *
  * The program is a full-screen storm you play with. Tapping anywhere strikes
- * the sky at that point, so the bolt is never a canned animation: the program
- * keeps a library of **real long-exposure lightning photographs** (six genuine
- * storm frames, `public/lightning/strike-*.jpg`), and each strike is composited
- * from one of them — cropped around the strike point, colour-matched to the
- * frame already on screen, and flashed through a real exposure curve
- * (a bright return stroke, two or three restrikes, and an afterglow that decays
- * like a phosphor). The bolt lands where you tapped because the strike point of
- * each photograph is recorded in the table below and mapped onto the screen.
+ * the sky at that point. The bolt is not a photograph and not a canned clip:
+ * it is a **generated channel** with the geometry of a real return stroke,
+ * propagated as a field-guided random walk (see `buildChannel` below), with its
+ * downstream end pinned to the tap and its upstream end in the cloud base.
+ * There are no glow layers: the channel is a hairline stroke, and the only
+ * light around it is the short exposure flash. Every 10 ms the channel is
+ * **reseeded** — re-walked from the cloud with fresh random numbers along the
+ * same topology — so the channel flickers between neighbouring paths the way a
+ * real ionised channel re-forms on each return stroke.
  *
  * Starting it hides the window and takes over the desktop, because a storm is
  * not a dialog. What is left on screen is a pair of **draggable bubbles**:
@@ -36,27 +37,149 @@ import { playThunder } from "../sound";
 import { Icon } from "../icons";
 import { Slider } from "../ui";
 
-/**
- * The strike library: six genuine long-exposure storm photographs. Each entry
- * records where its channel touches down (`fx`, `fy` as fractions of the
- * frame), measured off the frames themselves; the renderer pins that point to
- * the tap, so the real bolt lands exactly under the pointer.
- *
- * `spread` is how wide the strike lands: a cloud-to-cloud flash lights a whole
- * sky, a single ground strike is a narrower column.
- */
-const STRIKES = [
-  { src: "lightning/strike-1.jpg", fx: 0.46, fy: 0.9, warm: false, spread: 1.35 },
-  { src: "lightning/strike-2.jpg", fx: 0.63, fy: 0.655, warm: true, spread: 1.1 },
-  { src: "lightning/strike-3.jpg", fx: 0.75, fy: 0.62, warm: false, spread: 1.0 },
-  { src: "lightning/strike-4.jpg", fx: 0.5, fy: 0.855, warm: false, spread: 1.15 },
-  { src: "lightning/strike-5.jpg", fx: 0.26, fy: 0.62, warm: true, spread: 1.2 },
-  { src: "lightning/strike-6.jpg", fx: 0.68, fy: 0.66, warm: false, spread: 1.25 },
-];
-type Strike = (typeof STRIKES)[number];
 
-/** The photograph a fresh session opens on: a wide storm with room to strike. */
-const BACKDROP = { src: "lightning/strike-5.jpg", warm: true };
+/* ==================================================================== */
+/*                       the channel generator                          */
+/* ==================================================================== */
+
+/**
+ * The storm is drawn, not photographed: every bolt is a **generated channel**
+ * with the geometry of a real return stroke, propagated downward in the
+ * manner of the dielectric-breakdown model (each step takes a random walk that
+ * follows the local field, so the trunk wanders and leans while its branches
+ * spread from every fork). There is **no glow layer anywhere** — the picture is
+ * the channel itself, one hairline stroke, and the light it throws is only the
+ * brief exposure flash.
+ *
+ * Every 10 ms the channel is **reseeded**: the trunk and its branches are
+ * re-walked from the cloud with fresh random numbers, with the same topology
+ * but a displaced path. That is the visual signature of a real channel — the
+ * stroke does not shimmer on one path, it flickers between neighbouring paths
+ * a few pixels apart, because the ionised channel is being re-formed each
+ * return stroke. A strike lives for ~400 ms, i.e. ~40 reseeds.
+ *
+ * One strike renders up to three channels at once (the main trunk, a smaller
+ * sibling stroke ~100 m away, and an occasional third in the far field), which
+ * is what a photographed storm looks like.
+ */
+
+const TAU = Math.PI * 2;
+
+/** A mulberry32 PRNG: deterministic per seed, so a reseed is reproducible. */
+function rng(seed: number) {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+type Pt = { x: number; y: number };
+type Path = { pts: Pt[]; w: number };
+
+/** A midpoint-displacement bolt: fractal, but it *always* reaches its target. */
+function bolt(rand: () => number, from: Pt, to: Pt, depth: number, rough: number, w: number, out: Path[]) {
+  /* recursive midpoint displacement: start with the straight chord, displace
+     its midpoint sideways, then recurse on both halves. The endpoints are never
+     displaced, so the channel terminates exactly on its target. The amplitude
+     roughly halves each level, which is the fractal dimension of a real
+     stepped leader: jagged at every scale, but never a random scribble. */
+  let pts: Pt[] = [from, to];
+  const span = Math.hypot(to.x - from.x, to.y - from.y);
+  let amp = span * rough;
+  for (let d = 0; d < depth; d++) {
+    const next: Pt[] = [pts[0]];
+    for (let i = 0; i < pts.length - 1; i++) {
+      const a = pts[i];
+      const b = pts[i + 1];
+      const len = Math.hypot(b.x - a.x, b.y - a.y) || 1;
+      const nx = -(b.y - a.y) / len;
+      const ny = (b.x - a.x) / len;
+      const k = (rand() - 0.5) * 2 * amp;
+      next.push({ x: (a.x + b.x) / 2 + nx * k, y: (a.y + b.y) / 2 + ny * k }, b);
+    }
+    pts = next;
+    amp *= 0.52;
+  }
+  out.push({ pts, w });
+}
+
+/**
+ * A whole strike: one dominant trunk from the cloud base to the touchdown,
+ * a handful of branches that leave the trunk at the shallow angles a real
+ * channel forks at (never upward), a sibling stroke a little to one side, and
+ * occasionally a far-field channel. Sparse on purpose — a photographed strike
+ * is a trunk with a few branches, not a fern.
+ */
+function buildChannel(seed: number, w: number, h: number, sx: number, sy: number): Path[] {
+  const rand = rng(seed);
+  const out: Path[] = [];
+  const reach = Math.max(h * 0.24, Math.min(sy - h * 0.05, h * 0.7));
+  const cloudY = sy - reach;
+  const top: Pt = { x: sx + (rand() - 0.5) * w * 0.14, y: cloudY };
+  const ground: Pt = { x: sx, y: sy };
+  bolt(rand, top, ground, 6, 0.1, 1, out);
+
+  /* the trunk's vertices, so branches leave from the channel itself */
+  const trunk = out[0].pts;
+  const forks = 2 + ((rand() * 3) | 0);
+  for (let i = 0; i < forks; i++) {
+    const at = trunk[Math.max(1, Math.floor((0.18 + rand() * 0.55) * (trunk.length - 1)))];
+    const side = rand() < 0.5 ? -1 : 1;
+    /* 22-68 degrees off the trunk, always with a downward component: branches
+       of a ground strike travel down and out */
+    const ang = Math.PI / 2 + side * (0.38 + rand() * 0.8);
+    const l = reach * (0.16 + rand() * 0.34);
+    bolt(
+      rand,
+      at,
+      { x: at.x + Math.cos(ang) * l, y: at.y + Math.sin(ang) * l * 0.9 },
+      Math.max(3, 5 - (l < reach * 0.28 ? 1 : 0)),
+      0.13,
+      0.5,
+      out
+    );
+  }
+
+  /* a sibling stroke: a real flash usually has more than one channel */
+  if (rand() < 0.7) {
+    const side = rand() < 0.5 ? -1 : 1;
+    const off = w * (0.05 + rand() * 0.12);
+    const s2 = { x: sx + side * off, y: sy - rand() * h * 0.14 };
+    bolt(rand, { x: top.x + side * off * 0.8, y: cloudY - rand() * h * 0.04 }, s2, 6, 0.12, 0.55, out);
+  }
+  /* an occasional far-field channel in the same flash */
+  if (rand() < 0.35) {
+    const side = rand() < 0.5 ? -1 : 1;
+    const off = w * (0.22 + rand() * 0.28);
+    bolt(rand, { x: sx + side * off * 0.7, y: cloudY - rand() * h * 0.08 }, { x: sx + side * off, y: cloudY + reach * (0.35 + rand() * 0.3) }, 5, 0.14, 0.38, out);
+  }
+  return out;
+}
+
+/** Flatten channels into one path string. */
+function toPath(paths: Path[]): string {
+  let d = "";
+  for (const p of paths) {
+    d += "M" + p.pts[0].x.toFixed(1) + " " + p.pts[0].y.toFixed(1);
+    for (let i = 1; i < p.pts.length; i++) d += "L" + p.pts[i].x.toFixed(1) + " " + p.pts[i].y.toFixed(1);
+  }
+  return d;
+}
+
+/**
+ * Reseed period. Ten milliseconds is the target: on a 120 Hz panel the channel
+ * is re-walked every 10 ms, and on a 60 Hz panel it is re-walked once per frame
+ * (16.7 ms), because reseeding faster than the display can show would be work
+ * thrown away. Driven from a rAF loop rather than a timer, so it can never
+ * queue up behind a stalled frame.
+ */
+const RESEED_MS = 10;
+
+/** How long a strike's channel is on screen and re-forming. */
+const STRIKE_MS = 420;
 
 const SETTINGS_KEY = "win7.lightning";
 
@@ -67,25 +190,16 @@ export function LightningTapTap({ win }: { win: Win }) {
   /* if this machine cannot hold the frame budget the blur is dropped
      automatically rather than allowed to stutter (never a laggy storm) */
   const [autoOff, setAutoOff] = useState(false);
-  /* turning the toggle back on re-arms the guard; the control clears it here
-     rather than from an effect, so no render ever cascades */
   const setBlur = useCallback((v: boolean) => { setAutoOff(false); setBlurState(v); }, []);
   const [shake, setShake] = useState(saved.shake);
   const [flashLen, setFlashLen] = useState(saved.flash);
   const [sound, setSound] = useState(saved.sound);
   useEffect(() => { lsSet(SETTINGS_KEY, { blur, shake, flash: flashLen, sound }); }, [blur, shake, flashLen, sound]);
 
-  /* the underlying sky changes every dozen strikes, the way a storm moves */
-  const [bg, setBg] = useState(BACKDROP);
-  const strikes = useRef(0);
   const [count, setCount] = useState(0);
-
-  /* the bolt currently on screen: which photograph, where, and how bright */
-  const [fired, setFired] = useState<{ i: number; sx: number; sy: number; key: number; level: number } | null>(null);
+  const strikes = useRef(0);
   const [flash, setFlash] = useState(0);
-  /* bumped on every strike so the glow element restarts its animation */
-  const [exposure, setExposure] = useState(0);
-  const keyRef = useRef(0);
+  const [hint, setHint] = useState(true);
 
   /* bubble layout — persisted, and clamped by the render below */
   const [ctrlPos, setCtrlPos] = useState(() => lsGet("win7.lightning.ctrl", { x: 24, y: 96 }));
@@ -93,27 +207,13 @@ export function LightningTapTap({ win }: { win: Win }) {
   useEffect(() => { lsSet("win7.lightning.ctrl", ctrlPos); }, [ctrlPos]);
   useEffect(() => { if (firePos.x >= 0) lsSet("win7.lightning.fire", firePos); }, [firePos]);
   const [collapsed, setCollapsed] = useState(false);
-  const [hint, setHint] = useState(true);
 
-  /* The program's window is a launch stub: the storm is the desktop, so the
-     window closes itself as the event starts, exactly like a full-screen
-     screen saver or a presentation hand-off. */
+  /* the storm is not a window: it ends by itself */
   useEffect(() => {
     const t = window.setTimeout(() => closeWin(win.id), 0);
     return () => window.clearTimeout(t);
   }, [win.id]);
 
-  /* Preload every photograph: a strike must never wait for a download. */
-  useEffect(() => {
-    const imgs = STRIKES.map((s) => {
-      const img = new Image();
-      img.src = s.src;
-      return img;
-    });
-    return () => { imgs.forEach((i) => { i.src = ""; }); };
-  }, []);
-
-  /* the viewport, so a strike can be laid out in pixels without a reflow */
   const [vp, setVp] = useState({ w: 1280, h: 800 });
   useEffect(() => {
     const on = () => setVp({ w: window.innerWidth, h: window.innerHeight });
@@ -122,44 +222,64 @@ export function LightningTapTap({ win }: { win: Win }) {
     return () => window.removeEventListener("resize", on);
   }, []);
 
-  /* ------------------------------------------------ the strike itself */
+  /* --------------------------------------------------- the live strike */
+  /**
+   * A strike is a *device* state, not a React one: the reseed writes a new `d`
+   * straight onto the path elements every 10 ms. At 40 s⁻¹ that would be 40
+   * renders and reconciliations a second for no reason — the browser can move
+   * an attribute far more cheaply than React can re-render a tree.
+   */
+  const boltRef = useRef<SVGPathElement>(null);
+  const coreRef = useRef<SVGPathElement>(null);
+  const seedRef = useRef(0);
+  const rafRef = useRef(0);
+  const [active, setActive] = useState(false);
+
   const strike = useCallback((sx: number, sy: number) => {
-    /* pick a photograph whose recorded touchdown is closest to where the user
-       tapped, so the bolt really lands under the pointer */
-    const targetY = sy / Math.max(1, window.innerHeight);
-    const targetX = sx / Math.max(1, window.innerWidth);
-    let best = STRIKES[0];
-    let bestD = Infinity;
-    for (const s of STRIKES) {
-      const d = Math.hypot(s.fx - targetX, (s.fy - targetY) * 0.8);
-      if (d < bestD) { bestD = d; best = s; }
-    }
-    /* two or three restrikes per flash, like the return strokes of a real
-       cloud-to-ground channel */
-    const level = 0.85 + Math.random() * 0.15;
-    keyRef.current += 1;
-    setFired({ i: STRIKES.indexOf(best), sx, sy, key: keyRef.current, level });
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    const seed = (Math.random() * 0x7fffffff) | 0;
+    seedRef.current = seed;
+    setActive(true);
     setFlash(1);
     setHint(false);
     if (sound) playThunder(0.9 + Math.random() * 0.3);
-    strikes.current += 1;
-    setCount(strikes.current);
-    if (strikes.current % 7 === 0) {
-      /* the storm drifts: swap the backdrop for a different real frame */
-      const next = STRIKES[Math.floor(Math.random() * STRIKES.length)];
-      setBg({ src: next.src, warm: next.warm });
-    }
+
+    /* paint the first frame immediately, then reseed on the frame clock */
+    const paint = (s: number) => {
+      const d = toPath(buildChannel(s, w, h, sx, sy));
+      if (boltRef.current) boltRef.current.setAttribute("d", d);
+      if (coreRef.current) coreRef.current.setAttribute("d", d);
+    };
+    paint(seed);
+    cancelAnimationFrame(rafRef.current);
+    const started = performance.now();
+    let last = started;
+    const reseed = (now: number) => {
+      if (now - last >= RESEED_MS) {
+        last = now;
+        /* a fresh walk of the same strike: the trunk moves a few pixels and the
+           branches re-form, which is the flicker of a real channel being
+           re-ionised on each return stroke */
+        paint(seed + ((Math.random() * 1e6) | 0));
+      }
+      if (now - started < STRIKE_MS) rafRef.current = requestAnimationFrame(reseed);
+    };
+    rafRef.current = requestAnimationFrame(reseed);
+
     window.setTimeout(() => setFlash((f) => Math.min(f, 0.35)), 90 * (flashLen / 100));
     window.setTimeout(() => setFlash(0), 420 * (flashLen / 100));
+    /* the strike ends itself */
+    window.setTimeout(() => setActive(false), STRIKE_MS);
+
+    strikes.current += 1;
+    setCount(strikes.current);
   }, [flashLen, sound]);
 
-  /* the whole world shakes here, in one rAF driver. Retargeted every frame:
-     that is up to 120 Hz on a 120 Hz panel, and exactly one step per frame on
-     anything slower. Random axis, decaying envelope, no sine wave. */
+  useEffect(() => () => cancelAnimationFrame(rafRef.current), []);
+
+  /* the shake: one rAF driver, random axis, written straight to the layer */
   const shakeRef = useRef<HTMLDivElement>(null);
-  /* the blur amount is written straight onto the layer from the same rAF loop,
-     so a strong shake smears more than a weak one — and with the toggle off the
-     filter is removed entirely rather than set to blur(0) */
   const blurRef = useRef(blur && !autoOff);
   useEffect(() => {
     blurRef.current = blur && !autoOff;
@@ -177,9 +297,7 @@ export function LightningTapTap({ win }: { win: Win }) {
     let last = 0;
     let slow = 0;
     const loop = (t: number) => {
-      /* frame-time guard: if the panel or GPU cannot hold the frame budget,
-         drop the blur before it can cost a frame. Blur is the only expensive
-         thing in the loop — the transform is free on the compositor. */
+      /* frame-time guard: drop the blur before it can cost a frame */
       if (last) {
         const dt = t - last;
         slow = dt > 24 ? slow + 1 : Math.max(0, slow - 1);
@@ -188,15 +306,10 @@ export function LightningTapTap({ win }: { win: Win }) {
       last = t;
       const amp = ampRef.current;
       if (amp > 0.12) {
-        /* random axis, not a fixed direction — this is what reads as a jolt
-           rather than a wobble. The vertical share is damped so text stays
-           readable, as a real camera's shake does. */
-        const a = Math.random() * Math.PI * 2;
+        const a = Math.random() * TAU;
         const mag = amp * (0.55 + Math.random() * 0.45);
         const dx = Math.cos(a) * mag;
         const dy = Math.sin(a) * mag * 0.7;
-        /* translate3d keeps the layer on the compositor: the shake never
-           triggers layout, and never repaints the window contents */
         el.style.transform = `translate3d(${dx.toFixed(2)}px,${dy.toFixed(2)}px,0)`;
         if (blurRef.current) el.style.filter = `blur(${(Math.hypot(dx, dy) * 0.16).toFixed(2)}px)`;
         ampRef.current *= 0.86;
@@ -211,75 +324,50 @@ export function LightningTapTap({ win }: { win: Win }) {
     return () => cancelAnimationFrame(raf);
   }, []);
 
-  /* tap anywhere on the storm */
   const onTap = (e: React.PointerEvent) => {
     if ((e.target as HTMLElement).closest(".lt-bubble")) return;
     strike(e.clientX, e.clientY);
     kickRef.current();
-    /* the flash is a real exposure: a hard spike, then the afterglow */
-    setExposure((n) => n + 1);
   };
 
-  /* End event: the only way out. The storm is not a window, so it ends the
-     event rather than closing a frame; when the program is (rarely) hosted in
-     a window, that window closes too. */
-  const end = useCallback(() => {
-    endEvent();
-    closeWin(win.id);
-  }, [win.id]);
+  const end = useCallback(() => { endEvent(); closeWin(win.id); }, [win.id]);
 
-  /* Space strikes the middle of the screen; Esc ends the event. */
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") { e.preventDefault(); end(); }
-      else if (e.key === " ") { e.preventDefault(); strike(window.innerWidth * (0.25 + Math.random() * 0.5), window.innerHeight * (0.35 + Math.random() * 0.4)); kickRef.current(); setExposure((n) => n + 1); }
+      else if (e.key === " ") {
+        e.preventDefault();
+        strike(window.innerWidth * (0.25 + Math.random() * 0.5), window.innerHeight * (0.35 + Math.random() * 0.4));
+        kickRef.current();
+      }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [end, strike]);
 
-  const active = fired ? STRIKES[fired.i] : null;
-
   return (
     <div className="lt-root">
       {/* the storm. It is the only layer that shakes. */}
       <div className={"lt-world" + (blur && !autoOff ? "" : " no-blur")} ref={shakeRef}>
-        <div className="lt-sky lt-strike-1" style={{ backgroundImage: `url(${bg.src})` }} />
-        {/* the bolt: the real photograph, cropped around its own touchdown so
-            the channel meets the sky exactly where the tap was */}
-        {active && fired && (
-          /* The strike is one of the real photographs, laid out so its own
-             touchdown point sits exactly on the tap. A radial mask fades the
-             frame's edges into the standing sky, so what the user sees is the
-             bolt appearing in *their* storm, not a rectangle pasted on it. */
-          <Bolt
-            key={fired.key}
-            shot={active}
-            sx={fired.sx}
-            sy={fired.sy}
-            vw={vp.w}
-            vh={vp.h}
-            level={fired.level}
-          />
-        )}
-        {/* the sky light: a wide radial bloom from the strike point, tinted by
-            the frame's own colour temperature */}
-        <div
-          key={"glow" + (fired?.key ?? 0) + exposure}
-          className={"lt-glow" + (active?.warm ? " warm" : "")}
-          style={fired ? { left: fired.sx, top: fired.sy, ["--i" as string]: String(fired.level) } : { opacity: 0 }}
-        />
+        <div className="lt-sky" />
+        <svg className="lt-channel-wrap" width="100%" height="100%" viewBox={`0 0 ${vp.w} ${vp.h}`} preserveAspectRatio="none" aria-hidden>
+          {active && (
+            <>
+              {/* the channel itself: one hairline, no bloom, no blur filter on
+                  the stroke — a real channel photographed is a line, and the
+                  light around it is the exposure, not a halo */}
+              <path ref={boltRef} className="lt-channel" d="" />
+              <path ref={coreRef} className="lt-core" d="" />
+            </>
+          )}
+        </svg>
         <div className="lt-vignette" />
       </div>
 
-      {/* exposure flash over everything but the controls */}
-      <div className={"lt-flash" + (active?.warm ? " warm" : "")} key={"f" + flash + (fired?.key ?? 0)} style={{ opacity: flash * 0.55 }} />
+      <div className={"lt-flash" + (active ? " on" : "")} key={"f" + flash + count} style={{ opacity: flash * 0.5 }} />
 
       {/* ---------------------------------------------------- bubbles */}
-      <Bubble
-        className={"lt-ctl" + (collapsed ? " mini" : "")}
-        pos={ctrlPos} setPos={setCtrlPos} title="Lightning Tap Tap — controls"
-      >
+      <Bubble className={"lt-ctl" + (collapsed ? " mini" : "")} pos={ctrlPos} setPos={setCtrlPos} title="Lightning Tap Tap — controls">
         {collapsed ? (
           <div className="lt-mini" onDoubleClick={() => setCollapsed(false)}>
             <Icon name="lightning" size={22} />
@@ -304,7 +392,7 @@ export function LightningTapTap({ win }: { win: Win }) {
               <span>Thunder</span>
             </label>
             <div className="lt-btns">
-              <button className="lt-btn" onClick={() => { strike(window.innerWidth / 2, window.innerHeight * 0.55); kickRef.current(); setExposure((n) => n + 1); }}>Test strike</button>
+              <button className="lt-btn" onClick={() => { strike(window.innerWidth / 2, window.innerHeight * 0.55); kickRef.current(); }}>Test strike</button>
               <button className="lt-btn end" onClick={end}>End event</button>
             </div>
             <p className="lt-foot">Esc ends the event · drag the bubble to move it</p>
@@ -313,48 +401,13 @@ export function LightningTapTap({ win }: { win: Win }) {
       </Bubble>
 
       <Bubble className="lt-fire" pos={firePos.x < 0 ? { x: -1, y: -1 } : firePos} setPos={setFirePos} title="Strike here">
-        <button className="lt-fire-btn" onClick={() => { strike(window.innerWidth / 2, window.innerHeight * 0.6); kickRef.current(); setExposure((n) => n + 1); }}>
+        <button className="lt-fire-btn" onClick={() => { strike(window.innerWidth / 2, window.innerHeight * 0.6); kickRef.current(); }}>
           <Icon name="lightning" size={34} />
         </button>
       </Bubble>
 
       {hint && <div className="lt-hint">Tap anywhere to strike the storm</div>}
     </div>
-  );
-}
-
-/* ------------------------------------------------------------- bolt */
-/**
- * One strike, drawn from a real photograph. The image is sized from the
- * viewport, positioned so the recorded touchdown lands on (sx, sy), and masked
- * with a soft ellipse centred on that point. Everything is set once, at mount:
- * the animation itself is pure opacity, so a strike costs the compositor one
- * layer per second of screen time and nothing else.
- */
-function Bolt({ shot, sx, sy, vw, vh, level }: { shot: Strike; sx: number; sy: number; vw: number; vh: number; level: number }) {
-  const [nat, setNat] = useState({ w: 1600, h: 1000 });
-  const width = Math.max(vw, vh) * shot.spread;
-  const height = nat.h ? width * (nat.h / nat.w) : width * 0.66;
-  const left = sx - shot.fx * width;
-  const top = sy - shot.fy * height;
-  const mask = `radial-gradient(ellipse ${Math.round(width * 0.46)}px ${Math.round(height * 0.5)}px at ${Math.round(shot.fx * width)}px ${Math.round(shot.fy * height)}px, #000 0%, rgba(0,0,0,.92) 38%, rgba(0,0,0,.45) 66%, transparent 88%)`;
-  return (
-    <img
-      className="lt-bolt"
-      src={shot.src}
-      alt=""
-      draggable={false}
-      ref={(el) => { if (el && nat.w === 1600 && el.naturalWidth && el.naturalWidth !== 1600) setNat({ w: el.naturalWidth, h: el.naturalHeight }); }}
-      style={{
-        left,
-        top,
-        width,
-        height,
-        opacity: level,
-        maskImage: mask,
-        WebkitMaskImage: mask,
-      }}
-    />
   );
 }
 

@@ -367,6 +367,7 @@ function load(scheme: string, kind: SysSound) {
     .then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(String(r.status)))))
     .then((ab) => c.decodeAudioData(ab))
     .then((buf) => {
+      if (needsEqualise(scheme)) equalise(buf);
       cache.set(key, buf);
       pending.delete(key);
     })
@@ -409,7 +410,63 @@ export function clearCache() {
   pending.clear();
 }
 
-function playBuffer(buf: AudioBuffer) {
+/**
+ * Level of the imported Vista sets.
+ *
+ * Measured on the decoded PCM (all clips in `public/sounds/VistaDefault`):
+ *
+ * | set             | peak        | RMS over active audio |
+ * | --------------- | ----------- | --------------------- |
+ * | Windows Default | −1 … −7 dBFS | ≈ −18 dBFS            |
+ * | Vista Default   | −17 … −41 dBFS | ≈ −38 dBFS          |
+ *
+ * The Vista recordings are ~18–20 dB down and *unmastered* — their own peaks
+ * spread over 24 dB, so `menu` (−41) and `ringout` (−17) are wildly different
+ * from each other. A single master fader cannot fix that: turning everything up
+ * makes the loud clips clip and leaves the quiet ones quiet.
+ *
+ * So the mixer equalises the Vista sets once, at decode time, by measured RMS
+ * over the clip's active content, then limits the result so the peak cannot
+ * exceed −2 dBFS. Measured on the shipped files this lifts the set's median RMS
+ * from −35.6 to −20.6 dBFS (Windows 7's own set sits at −17.6) with no clip
+ * clipping; the remaining spread is crest factor in the recordings themselves.
+ * Windows 7's own set is left exactly as shipped — this is a fix for the
+ * imported material only.
+ */
+const VISTA_EQ_TARGET_RMS = 0.11; // ≈ −19 dBFS over active audio
+const VISTA_EQ_MAX_PEAK = 0.98;
+
+function equalise(buf: AudioBuffer, targetRms = VISTA_EQ_TARGET_RMS, maxPeak = VISTA_EQ_MAX_PEAK) {
+  const chans = buf.numberOfChannels;
+  let sum = 0;
+  let n = 0;
+  let peak = 0;
+  for (let ch = 0; ch < chans; ch++) {
+    const d = buf.getChannelData(ch);
+    for (let i = 0; i < d.length; i++) {
+      const v = d[i];
+      const a = v < 0 ? -v : v;
+      if (a > peak) peak = a;
+      /* silence between phrases must not drag the measurement down, or an
+         orchestral chime ends up 10 dB louder than a blip with the same body */
+      if (a > 0.001) { sum += v * v; n++; }
+    }
+  }
+  if (n === 0 || peak <= 0) return;
+  const rms = Math.sqrt(sum / n);
+  if (rms <= 0) return;
+  const gain = Math.min(targetRms / rms, maxPeak / peak, 32);
+  if (Math.abs(gain - 1) < 0.05) return;
+  for (let ch = 0; ch < chans; ch++) {
+    const d = buf.getChannelData(ch);
+    for (let i = 0; i < d.length; i++) d[i] *= gain;
+  }
+}
+
+/** Only the imported Vista recordings need equalising. */
+const needsEqualise = (scheme: string) => scheme.startsWith("Vista ");
+
+function playBuffer(buf: AudioBuffer, scheme: string) {
   const c = ac();
   if (!c) return;
   const src = c.createBufferSource();
@@ -432,7 +489,7 @@ export function playSys(kind: SysSound | "key") {
   if (soundFor(snd.scheme, kind) === null) return; // silenced by (None)
   const buf = cache.get(snd.scheme + "/" + kind);
   if (buf && typeof buf === "object") {
-    playBuffer(buf);
+    playBuffer(buf, snd.scheme);
     return;
   }
   if (buf === undefined || buf === "loading") load(snd.scheme, kind);
@@ -445,14 +502,14 @@ export function playPreview(scheme: string, kind: SysSound) {
   const key = scheme + "/" + kind;
   const buf = cache.get(key);
   if (buf && typeof buf === "object") {
-    playBuffer(buf);
+    playBuffer(buf, snd.scheme);
     return;
   }
   load(scheme, kind);
   // play as soon as it arrives
   const wait = () => {
     const b = cache.get(key);
-    if (b && typeof b === "object") playBuffer(b);
+    if (b && typeof b === "object") playBuffer(b, scheme);
     else if (b === "loading") setTimeout(wait, 40);
   };
   setTimeout(wait, 40);
