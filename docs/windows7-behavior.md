@@ -740,16 +740,27 @@ A full-screen **event**, not a window. Run it from the Start menu, the Run box
 closes its own launch window immediately and takes the desktop like a screen saver, above the
 taskbar (`z-index: 40000`, below the saver's 90000) and with no taskbar button.
 
+- **The storm sits on the last screen.** As the event opens, `captureBackdrop()` rebuilds what
+  was on screen into a canvas: the wallpaper is read off the live `.wp-layer` background image
+  and drawn with the same cover geometry, then the desktop, the window layer and the taskbar are
+  rasterised with a DOM-to-image pass (clone → inline computed styles → `foreignObject` → draw).
+  The result is stored (`win7.lightning.backdrop`) and shown under a dimming filter, so the bolt
+  lands on *your* screen instead of a painted sky. Cross-origin wallpapers taint the canvas, so
+  the wallpaper and each DOM pass are individually guarded; a previous capture is the fallback.
 - **The channel is generated, not photographed.** There is no image data in the storm at all
   (`public/lightning/` has been removed). `bolt()` builds each channel by **recursive midpoint
   displacement**: it starts from the straight chord between the cloud base and the touchdown,
   displaces the midpoint perpendicular to the chord, then recurses on both halves, shrinking
   the displacement by 0.52 each level. The endpoints are never displaced, so the channel
   **lands exactly on the tap**; the fractal dimension is the character of a stepped leader.
-  `buildChannel()` adds 2–4 branches that leave the trunk at 22–68° *with a downward
-  component* (branches never travel upward), a sibling stroke a little to one side (70 % of
-  strikes) and an occasional far-field channel (35 %), which is the composition of a real
-  photographed flash.
+  The channel is instead a **persistent-direction walk grown upward from the tap** (`channel()`):
+  each step keeps the previous heading with a strong bias, occasionally snaps to a new one, and
+  is pulled back toward the vertical axis — so the result is long straight runs joined by sharp
+  kinks, which is how a real return stroke reads, rather than the uniformly wobbly line that
+  midpoint displacement produced (both earlier attempts are why this was rebuilt: a free random
+  walk drifted and never landed, and midpoint displacement made a rope). Branches leave kinks,
+  are shorter and thinner, and `buildChannel()` adds a sibling stroke (70 % of strikes) and an
+  occasional far-field channel (38 %).
 - **10 ms channel reseeding.** The strike's first frame is painted synchronously, then a
   `requestAnimationFrame` loop re-walks the channel every **10 ms** (`RESEED_MS`), with a fresh
   seed each time, for the 420 ms the strike lasts — about 40 new channel geometries. On a
@@ -778,6 +789,10 @@ taskbar (`z-index: 40000`, below the saver's 90000) and with no taskbar button.
   `backdrop-filter` glass: a 268 px control bubble (motion blur, shake, flash, thunder, test
   strike, **End event**) and a 76 px round strike bubble. Both drag by pointer capture, clamp
   to the viewport, and remember their positions (`win7.lightning.ctrl` / `.fire`).
+- **Tap to strike.** Striking is a *click* gesture: a press that releases within 12 px fires the
+  channel there, so a finger can reach a bubble that sits over the sky and a drag or scroll-start
+  never fires by accident. A thin ring-and-crosshair reticle (`.lt-aim`) tracks the pointer so the
+  landing point is visible before committing, and the hint reads "Tap anywhere to strike lightning".
 - **Ending it.** `End event` (or `Esc`) clears `state.event`; that is the only way out, and
   nothing behind the overlay is clickable while it runs. Thunder is the existing synthesiser
   (`playThunder`), one distance-randomised crack per strike.

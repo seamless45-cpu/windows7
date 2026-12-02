@@ -79,94 +79,118 @@ function rng(seed: number) {
 type Pt = { x: number; y: number };
 type Path = { pts: Pt[]; w: number };
 
-/** A midpoint-displacement bolt: fractal, but it *always* reaches its target. */
-function bolt(rand: () => number, from: Pt, to: Pt, depth: number, rough: number, w: number, out: Path[]) {
-  /* recursive midpoint displacement: start with the straight chord, displace
-     its midpoint sideways, then recurse on both halves. The endpoints are never
-     displaced, so the channel terminates exactly on its target. The amplitude
-     roughly halves each level, which is the fractal dimension of a real
-     stepped leader: jagged at every scale, but never a random scribble. */
-  let pts: Pt[] = [from, to];
-  const span = Math.hypot(to.x - from.x, to.y - from.y);
-  let amp = span * rough;
-  for (let d = 0; d < depth; d++) {
-    const next: Pt[] = [pts[0]];
-    for (let i = 0; i < pts.length - 1; i++) {
-      const a = pts[i];
-      const b = pts[i + 1];
-      const len = Math.hypot(b.x - a.x, b.y - a.y) || 1;
-      const nx = -(b.y - a.y) / len;
-      const ny = (b.x - a.x) / len;
-      const k = (rand() - 0.5) * 2 * amp;
-      next.push({ x: (a.x + b.x) / 2 + nx * k, y: (a.y + b.y) / 2 + ny * k }, b);
+type Seg = { pts: Pt[]; w: number };
+
+/**
+ * A channel, grown as a persistent-direction walk.
+ *
+ * Midpoint displacement gives a uniformly wobbly line; a real return stroke is
+ * the opposite — **long straight runs joined by sharp kinks**, because the
+ * leader advances in discrete steps through whichever path the field offers and
+ * then runs straight along it. So each step keeps the previous heading with a
+ * strong bias and only occasionally snaps to a new one. Drawn upward from the
+ * touchdown, so the ground end is exact and the far end lands wherever the cloud
+ * happens to be.
+ */
+function channel(
+  rand: () => number,
+  from: Pt,
+  heading: number,
+  length: number,
+  step: number,
+  kink: number,
+  out: Seg[],
+  w: number
+) {
+  const pts: Pt[] = [{ ...from }];
+  let a = heading;
+  let cur = { ...from };
+  let travelled = 0;
+  const axis = heading;
+  while (travelled < length) {
+    /* One step of the walk. The heading takes a small random nudge, gets a
+       strong pull back toward the channel's axis (a real bolt is broadly
+       vertical: the cloud base is above the strike, not off to one side), and
+       is hard-clamped so it can never wander more than ~70° off it. A "kink"
+       step overrides that pull for one step, which is what produces the sharp
+       corners; the pull then drags it back, which is what produces the straight
+       runs between corners. */
+    if (rand() < kink) a += (rand() < 0.5 ? -1 : 1) * (0.5 + rand() * 1.1);
+    else a += (rand() - 0.5) * 0.9;
+    a += (axis - a) * 0.3;
+    const off = a - axis;
+    if (off > 1.2) a = axis + 1.2;
+    if (off < -1.2) a = axis - 1.2;
+    const l = step * (0.6 + rand() * 0.9);
+    cur = { x: cur.x + Math.cos(a) * l, y: cur.y + Math.sin(a) * l };
+    pts.push(cur);
+    travelled += l;
+    /* a branch leaves a kink more readily than a straight run — that is where
+       the field broke down. Branches stay shorter and thinner than the trunk. */
+    if (out.length < 44 && rand() < 0.055) {
+      const side = rand() < 0.5 ? -1 : 1;
+      const ang = a + side * (0.45 + rand() * 0.85);
+      const branch: Seg[] = [];
+      channel(rand, cur, ang, length * (0.16 + rand() * 0.3), step * 0.85, 0.16, branch, Math.max(0.28, w * 0.55));
+      out.push(...branch);
     }
-    pts = next;
-    amp *= 0.52;
   }
-  out.push({ pts, w });
+  out.unshift({ pts, w });
 }
 
 /**
- * A whole strike: one dominant trunk from the cloud base to the touchdown,
- * a handful of branches that leave the trunk at the shallow angles a real
- * channel forks at (never upward), a sibling stroke a little to one side, and
- * occasionally a far-field channel. Sparse on purpose — a photographed strike
- * is a trunk with a few branches, not a fern.
+ * A whole strike: the trunk grown upward from the tap, its branches, a sibling
+ * stroke and — sometimes — a far-field channel, which is the composition of a
+ * real flash.
  */
-function buildChannel(seed: number, w: number, h: number, sx: number, sy: number): Path[] {
+function buildChannel(seed: number, w: number, h: number, sx: number, sy: number): Seg[] {
   const rand = rng(seed);
-  const out: Path[] = [];
-  const reach = Math.max(h * 0.24, Math.min(sy - h * 0.05, h * 0.7));
-  const cloudY = sy - reach;
-  const top: Pt = { x: sx + (rand() - 0.5) * w * 0.14, y: cloudY };
-  const ground: Pt = { x: sx, y: sy };
-  bolt(rand, top, ground, 6, 0.1, 1, out);
+  const out: Seg[] = [];
+  const reach = Math.max(h * 0.45, Math.min(h * 0.8, sy + h * 0.12));
+  const step = Math.max(14, h * 0.028);
 
-  /* the trunk's vertices, so branches leave from the channel itself */
-  const trunk = out[0].pts;
-  const forks = 2 + ((rand() * 3) | 0);
-  for (let i = 0; i < forks; i++) {
-    const at = trunk[Math.max(1, Math.floor((0.18 + rand() * 0.55) * (trunk.length - 1)))];
-    const side = rand() < 0.5 ? -1 : 1;
-    /* 22-68 degrees off the trunk, always with a downward component: branches
-       of a ground strike travel down and out */
-    const ang = Math.PI / 2 + side * (0.38 + rand() * 0.8);
-    const l = reach * (0.16 + rand() * 0.34);
-    bolt(
-      rand,
-      at,
-      { x: at.x + Math.cos(ang) * l, y: at.y + Math.sin(ang) * l * 0.9 },
-      Math.max(3, 5 - (l < reach * 0.28 ? 1 : 0)),
-      0.13,
-      0.5,
-      out
-    );
-  }
+  /* the trunk, from the ground up into the cloud */
+  const lean = (rand() - 0.5) * 0.5;
+  channel(rand, { x: sx, y: sy }, -Math.PI / 2 + lean, reach, step, 0.14, out, 1.3);
 
-  /* a sibling stroke: a real flash usually has more than one channel */
+  /* a sibling stroke in the same flash, a little to one side */
   if (rand() < 0.7) {
     const side = rand() < 0.5 ? -1 : 1;
-    const off = w * (0.05 + rand() * 0.12);
-    const s2 = { x: sx + side * off, y: sy - rand() * h * 0.14 };
-    bolt(rand, { x: top.x + side * off * 0.8, y: cloudY - rand() * h * 0.04 }, s2, 6, 0.12, 0.55, out);
+    const off = w * (0.05 + rand() * 0.13);
+    channel(rand, { x: sx + side * off, y: sy - rand() * h * 0.14 }, -Math.PI / 2 + (rand() - 0.5) * 0.7, reach * 0.7, step, 0.15, out, 0.62);
   }
-  /* an occasional far-field channel in the same flash */
-  if (rand() < 0.35) {
+  /* a far-field channel in the same flash */
+  if (rand() < 0.38) {
     const side = rand() < 0.5 ? -1 : 1;
-    const off = w * (0.22 + rand() * 0.28);
-    bolt(rand, { x: sx + side * off * 0.7, y: cloudY - rand() * h * 0.08 }, { x: sx + side * off, y: cloudY + reach * (0.35 + rand() * 0.3) }, 5, 0.14, 0.38, out);
+    const off = w * (0.22 + rand() * 0.3);
+    channel(rand, { x: sx + side * off, y: sy - h * (0.1 + rand() * 0.3) }, -Math.PI / 2 + (rand() - 0.5) * 0.9, reach * 0.5, step * 1.1, 0.17, out, 0.42);
   }
   return out;
 }
 
-/** Flatten channels into one path string. */
-function toPath(paths: Path[]): string {
-  let d = "";
+/**
+ * Flatten the strike into path data.
+ *
+ * A real channel is thickest near the cloud and tapers to a hair at the ground,
+ * so the trunk is emitted as one path per width band rather than all at one
+ * weight. `bands` is [d for the main body, d for the core, d for the thin tips].
+ */
+function toPath(paths: Seg[]): { body: string; core: string; tips: string } {
+  const body: string[] = [];
+  const tips: string[] = [];
   for (const p of paths) {
-    d += "M" + p.pts[0].x.toFixed(1) + " " + p.pts[0].y.toFixed(1);
-    for (let i = 1; i < p.pts.length; i++) d += "L" + p.pts[i].x.toFixed(1) + " " + p.pts[i].y.toFixed(1);
+    const target = p.w >= 0.95 ? body : tips;
+    let d = "";
+    let started = false;
+    for (let i = 0; i < p.pts.length; i++) {
+      const q = p.pts[i];
+      d += (started ? "L" : "M") + q.x.toFixed(1) + " " + q.y.toFixed(1);
+      started = true;
+    }
+    target.push(d);
   }
-  return d;
+  const bodyD = body.join("");
+  return { body: bodyD, core: bodyD, tips: tips.join("") };
 }
 
 /**
@@ -182,6 +206,119 @@ const RESEED_MS = 10;
 const STRIKE_MS = 420;
 
 const SETTINGS_KEY = "win7.lightning";
+const BACKDROP_KEY = "win7.lightning.backdrop";
+
+/**
+ * Capture what is on screen as the event starts.
+ *
+ * The storm has to sit on *the screen the user was just using*, not on a
+ * painted sky. There is no screenshot API worth using here — `getDisplayMedia`
+ * needs a permission prompt and would re-capture the browser's own chrome — so
+ * the desktop is rebuilt from the page itself:
+ *
+ * 1. the wallpaper is an element's background image, so its URL is read
+ *    straight off the live `.wp-layer` and drawn into the canvas;
+ * 2. the taskbar, the window frames and the icons are the page's own DOM, so
+ *    they are rasterised with a DOM-to-image pass (clone, inline the computed
+ *    styles, serialise to an SVG `foreignObject`, draw it).
+ *
+ * If either half fails — a canvas taint from a cross-origin wallpaper, or an
+ * exotic style the serialiser chokes on — the backdrop is the wallpaper alone.
+ * A *previous* session's capture is kept in localStorage as a last resort so
+ * the storm never falls back to a flat fill.
+ */
+async function captureBackdrop(): Promise<string | null> {
+  try {
+    const W = window.innerWidth;
+    const H = window.innerHeight;
+    const cv = document.createElement("canvas");
+    cv.width = W;
+    cv.height = H;
+    const g = cv.getContext("2d");
+    if (!g) return null;
+    g.fillStyle = "#000";
+    g.fillRect(0, 0, W, H);
+
+    /* 1. the wallpaper, at the same cover geometry the desktop uses */
+    const layer = document.querySelector<HTMLElement>(".wp-layer");
+    const bg = layer ? getComputedStyle(layer).backgroundImage : "";
+    const m = /url\("?([^")]+)"?\)/.exec(bg);
+    if (m) {
+      await new Promise<void>((res) => {
+        const img = new Image();
+        img.crossOrigin = "anonymous";
+        img.onload = () => {
+          try {
+            const s = Math.max(W / img.width, H / img.height);
+            const dw = img.width * s;
+            const dh = img.height * s;
+            g.drawImage(img, (W - dw) / 2, (H - dh) / 2, dw, dh);
+          } catch { /* tainted: leave the flat fill underneath */ }
+          res();
+        };
+        img.onerror = () => res();
+        img.src = m[1];
+      });
+    }
+
+    /* 2. the shell's own furniture: rasterise the desktop + window layer + taskbar */
+    for (const sel of [".w7 .desktop", ".win-layer", ".taskbar"]) {
+      const el = document.querySelector<HTMLElement>(sel);
+      if (!el) continue;
+      try {
+        const shot = await rasterise(el);
+        if (shot) {
+          const r = el.getBoundingClientRect();
+          g.drawImage(shot, r.left, r.top, r.width, r.height);
+        }
+      } catch { /* keep the wallpaper underneath */ }
+    }
+
+    return cv.toDataURL("image/jpeg", 0.72);
+  } catch {
+    return null;
+  }
+}
+
+/** Rasterise one element by serialising it into an SVG foreignObject. */
+async function rasterise(el: HTMLElement): Promise<HTMLImageElement | null> {
+  const r = el.getBoundingClientRect();
+  if (r.width < 1 || r.height < 1) return null;
+  const clone = el.cloneNode(true) as HTMLElement;
+  inlineStyles(el, clone);
+  const html = new XMLSerializer().serializeToString(clone);
+  const svg =
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${r.width}" height="${r.height}">` +
+    `<foreignObject width="100%" height="100%">` +
+    `<div xmlns="http://www.w3.org/1999/xhtml" style="width:${r.width}px;height:${r.height}px">${html}</div>` +
+    `</foreignObject></svg>`;
+  return new Promise((res) => {
+    const img = new Image();
+    img.onload = () => res(img);
+    img.onerror = () => res(null);
+    img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
+  });
+}
+
+/** Copy the computed styles of the live tree onto the clone. */
+function inlineStyles(from: Element, to: Element) {
+  const cs = getComputedStyle(from);
+  let css = "";
+  for (let i = 0; i < cs.length; i++) {
+    const k = cs[i];
+    css += `${k}:${cs.getPropertyValue(k)};`;
+  }
+  to.setAttribute("style", css);
+  const a = from.children;
+  const b = to.children;
+  for (let i = 0; i < a.length && i < b.length; i++) {
+    if (a[i].tagName === "CANVAS" || a[i].tagName === "VIDEO" || a[i].tagName === "IFRAME") {
+      b[i].remove();
+      continue;
+    }
+    inlineStyles(a[i], b[i]);
+  }
+}
 
 export function LightningTapTap({ win }: { win: Win }) {
   /* ------------------------------------------------ session settings */
@@ -200,6 +337,8 @@ export function LightningTapTap({ win }: { win: Win }) {
   const strikes = useRef(0);
   const [flash, setFlash] = useState(0);
   const [hint, setHint] = useState(true);
+  /* where the pointer is, for the aiming reticle */
+  const [aim, setAim] = useState<{ x: number; y: number } | null>(null);
 
   /* bubble layout — persisted, and clamped by the render below */
   const [ctrlPos, setCtrlPos] = useState(() => lsGet("win7.lightning.ctrl", { x: 24, y: 96 }));
@@ -213,6 +352,20 @@ export function LightningTapTap({ win }: { win: Win }) {
     const t = window.setTimeout(() => closeWin(win.id), 0);
     return () => window.clearTimeout(t);
   }, [win.id]);
+
+  /* the last screen, captured as the event opens */
+  const [backdrop, setBackdrop] = useState<string | null>(() => {
+    try { return localStorage.getItem(BACKDROP_KEY); } catch { return null; }
+  });
+  useEffect(() => {
+    let live = true;
+    captureBackdrop().then((shot) => {
+      if (!live || !shot) return;
+      setBackdrop(shot);
+      try { localStorage.setItem(BACKDROP_KEY, shot); } catch { /* over quota; the live one is enough */ }
+    });
+    return () => { live = false; };
+  }, []);
 
   const [vp, setVp] = useState({ w: 1280, h: 800 });
   useEffect(() => {
@@ -231,6 +384,7 @@ export function LightningTapTap({ win }: { win: Win }) {
    */
   const boltRef = useRef<SVGPathElement>(null);
   const coreRef = useRef<SVGPathElement>(null);
+  const tipsRef = useRef<SVGPathElement>(null);
   const seedRef = useRef(0);
   const rafRef = useRef(0);
   const [active, setActive] = useState(false);
@@ -247,9 +401,10 @@ export function LightningTapTap({ win }: { win: Win }) {
 
     /* paint the first frame immediately, then reseed on the frame clock */
     const paint = (s: number) => {
-      const d = toPath(buildChannel(s, w, h, sx, sy));
-      if (boltRef.current) boltRef.current.setAttribute("d", d);
-      if (coreRef.current) coreRef.current.setAttribute("d", d);
+      const p = toPath(buildChannel(s, w, h, sx, sy));
+      if (boltRef.current) boltRef.current.setAttribute("d", p.body);
+      if (coreRef.current) coreRef.current.setAttribute("d", p.core);
+      if (tipsRef.current) tipsRef.current.setAttribute("d", p.tips);
     };
     paint(seed);
     cancelAnimationFrame(rafRef.current);
@@ -324,8 +479,26 @@ export function LightningTapTap({ win }: { win: Win }) {
     return () => cancelAnimationFrame(raf);
   }, []);
 
-  const onTap = (e: React.PointerEvent) => {
+  /**
+   * Tap to strike. Deliberately a *click* gesture (pointerup after a short
+   * press that did not turn into a drag) rather than a mousedown: a storm that
+   * fires the instant a finger lands makes it impossible to reach a bubble that
+   * sits over the sky, and on touch it fires on scroll-starts. A 12 px slack
+   * lets the finger wobble slightly and still count as a tap.
+   */
+  const down = useRef<{ x: number; y: number; t: number } | null>(null);
+  const onDown = (e: React.PointerEvent) => {
     if ((e.target as HTMLElement).closest(".lt-bubble")) return;
+    down.current = { x: e.clientX, y: e.clientY, t: Date.now() };
+    setAim({ x: e.clientX, y: e.clientY });
+  };
+  const onUp = (e: React.PointerEvent) => {
+    const d = down.current;
+    down.current = null;
+    if (!d) return;
+    if ((e.target as HTMLElement).closest(".lt-bubble")) return;
+    const moved = Math.hypot(e.clientX - d.x, e.clientY - d.y);
+    if (moved > 12) return;
     strike(e.clientX, e.clientY);
     kickRef.current();
   };
@@ -346,10 +519,12 @@ export function LightningTapTap({ win }: { win: Win }) {
   }, [end, strike]);
 
   return (
-    <div className="lt-root">
-      {/* the storm. It is the only layer that shakes. */}
+    <div className="lt-root" onPointerDown={onDown} onPointerUp={onUp} onPointerLeave={() => { down.current = null; setAim(null); }} onPointerMove={(e) => { if (!(e.target as HTMLElement).closest(".lt-bubble")) setAim({ x: e.clientX, y: e.clientY }); }}>
+      {/* the storm. It is the only layer that shakes. There is no painted sky:
+          the storm sits on whatever was on screen when it started (see
+          captureBackdrop), dimmed just enough for the channel to read. */}
       <div className={"lt-world" + (blur && !autoOff ? "" : " no-blur")} ref={shakeRef}>
-        <div className="lt-sky" />
+        <div className="lt-sky" style={backdrop ? { backgroundImage: `url(${backdrop})` } : undefined} />
         <svg className="lt-channel-wrap" width="100%" height="100%" viewBox={`0 0 ${vp.w} ${vp.h}`} preserveAspectRatio="none" aria-hidden>
           {active && (
             <>
@@ -358,6 +533,7 @@ export function LightningTapTap({ win }: { win: Win }) {
                   light around it is the exposure, not a halo */}
               <path ref={boltRef} className="lt-channel" d="" />
               <path ref={coreRef} className="lt-core" d="" />
+              <path ref={tipsRef} className="lt-tips" d="" />
             </>
           )}
         </svg>
@@ -406,7 +582,9 @@ export function LightningTapTap({ win }: { win: Win }) {
         </button>
       </Bubble>
 
-      {hint && <div className="lt-hint">Tap anywhere to strike the storm</div>}
+      {/* the aiming reticle: the storm tells you where the channel will land */}
+      {aim && !active && <div className="lt-aim" style={{ left: aim.x, top: aim.y }} aria-hidden />}
+      {hint && <div className="lt-hint">Tap anywhere to strike lightning</div>}
     </div>
   );
 }

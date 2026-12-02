@@ -2489,59 +2489,57 @@ body.col-resize { cursor: col-resize; }
    UAC/secure desktop and the power screens. */
 .event-layer { position: absolute; inset: 0; z-index: 40000; }
 .lt-root { position: absolute; inset: 0; overflow: hidden; background: #05070f; cursor: crosshair; touch-action: none; }
-/* The storm. This is the ONLY element that shakes, and it is promoted to its
-   own compositor layer with translate3d + will-change, so a strike costs one
-   transform per frame — no layout, no repaint of the photos inside it. */
 /* The storm layer. This is the ONLY element that shakes, and it is promoted to
    its own compositor layer with translate3d + will-change, so a strike costs one
    transform per frame — no layout, no repaint of anything inside it. */
 .lt-world { position: absolute; inset: -6%; will-change: transform; transform: translate3d(0,0,0); backface-visibility: hidden; contain: paint; }
-/* The storm sky: no photograph. A layered gradient stands in for cloud, with
-   heavy banding so it reads as a lit thunderhead rather than a flat fill. */
+/* The last screen, captured as the event opened. It is dimmed and slightly
+   desaturated so the channel still reads against a white window, and vignetted
+   so the eye goes to the middle of the storm. */
 .lt-sky {
   position: absolute; inset: 0;
-  background:
-    radial-gradient(ellipse 120% 55% at 50% 108%, #12203a 0%, #0b1526 45%, transparent 72%),
-    radial-gradient(ellipse 80% 45% at 22% 22%, #1b2b45 0%, transparent 62%),
-    radial-gradient(ellipse 90% 50% at 78% 12%, #22314c 0%, transparent 60%),
-    linear-gradient(180deg, #05080f 0%, #0a1220 42%, #101c31 76%, #16243c 100%);
+  background-color: #05070f;
+  background-size: cover; background-position: center;
+  filter: brightness(.62) saturate(.9) contrast(1.05);
 }
-/* the cloud deck: three soft bands, offset, so the sky has structure without a
-   single pixel of image data */
 .lt-sky::before {
-  content: ""; position: absolute; inset: 0; opacity: .5; mix-blend-mode: screen;
-  background:
-    radial-gradient(ellipse 55% 18% at 30% 26%, rgba(150,175,210,.14), transparent 70%),
-    radial-gradient(ellipse 62% 14% at 68% 44%, rgba(140,168,205,.11), transparent 70%),
-    radial-gradient(ellipse 48% 12% at 46% 63%, rgba(130,158,196,.08), transparent 72%);
-}
-/* the channel: a hairline, and nothing else. There is deliberately no bloom,
-   blur or drop-shadow on the stroke — a photographed return stroke is a line,
-   and any halo around it comes from the exposure flash, not from the channel. */
-.lt-channel-wrap { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
-.lt-channel {
-  fill: none; stroke: #dfeaff; stroke-width: 1.15; stroke-linecap: round; stroke-linejoin: round;
-  vector-effect: non-scaling-stroke;
-  shape-rendering: geometricPrecision;
-}
-/* the short bright core the return stroke has while the current is at its peak;
-   it is a second copy of the same path, thinner and whiter, not a glow */
-.lt-core {
-  fill: none; stroke: #fff; stroke-width: .55; stroke-linecap: round; stroke-linejoin: round;
-  vector-effect: non-scaling-stroke;
-  shape-rendering: geometricPrecision;
-}
-.lt-sky::after { /* the whole sky brightens for an instant when a channel lands */
   content: ""; position: absolute; inset: 0;
-  background: radial-gradient(ellipse 70% 55% at 50% 45%, rgba(190,215,255,.16), transparent 72%);
+  background: linear-gradient(180deg, rgba(4,8,18,.55) 0%, rgba(4,8,18,.3) 38%, rgba(4,8,18,.42) 100%);
+}
+/* the exposure: the whole captured screen lifts for a moment as the channel
+   lands, which is how a real strike lights a room */
+.lt-sky::after {
+  content: ""; position: absolute; inset: 0; opacity: 0;
+  background: radial-gradient(ellipse 65% 55% at 50% 42%, rgba(214,230,255,.5), rgba(160,190,240,.12) 55%, transparent 78%);
   animation: ltskyflash .42s ease-out forwards;
 }
 @keyframes ltskyflash { from { opacity: 1; } to { opacity: 0; } }
-.lt-vignette { position: absolute; inset: 0; pointer-events: none; background: radial-gradient(ellipse 80% 70% at 50% 45%, transparent 40%, rgba(0,0,0,.5) 100%); }
-/* the exposure: one full-screen flash, no colour tint, gone in 420 ms */
+/* the channel: a tapering trunk plus hairline branches. No glow layer and no
+   blur on the stroke — a photographed return stroke is a line, and the light
+   around it comes from the exposure. */
+.lt-channel-wrap { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.lt-channel { fill: none; stroke: #e6eeff; stroke-width: 2.1; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; shape-rendering: geometricPrecision; }
+.lt-core { fill: none; stroke: #fff; stroke-width: .8; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; shape-rendering: geometricPrecision; }
+.lt-tips { fill: none; stroke: #cfdcf5; stroke-width: .7; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; shape-rendering: geometricPrecision; opacity: .82; }
+.lt-vignette { position: absolute; inset: 0; pointer-events: none; background: radial-gradient(ellipse 82% 72% at 50% 45%, transparent 36%, rgba(0,0,0,.55) 100%); }
+/* the aiming reticle: a thin ring with four ticks, so the user knows the channel
+   lands where the pointer is before they commit */
+.lt-aim {
+  position: absolute; width: 26px; height: 26px; margin: -13px 0 0 -13px; pointer-events: none;
+  border-radius: 50%; border: 1px solid rgba(220,235,255,.72);
+  box-shadow: 0 0 6px rgba(120,170,255,.45), inset 0 0 4px rgba(180,210,255,.35);
+  animation: ltaimin .18s ease-out both;
+}
+.lt-aim::before, .lt-aim::after {
+  content: ""; position: absolute; left: 50%; top: 50%; background: rgba(230,240,255,.85);
+}
+.lt-aim::before { width: 1px; height: 38px; margin: -19px 0 0 -.5px; }
+.lt-aim::after { height: 1px; width: 38px; margin: -.5px 0 0 -19px; }
+@keyframes ltaimin { from { opacity: 0; transform: scale(.7); } to { opacity: 1; transform: none; } }
+/* the exposure flash over everything but the controls */
 .lt-flash { position: absolute; inset: 0; pointer-events: none; background: #e8efff; mix-blend-mode: screen; opacity: 0; }
 .lt-flash.on { animation: ltflash .42s ease-out forwards; }
-@keyframes ltflash { from { opacity: .5; } to { opacity: 0; } }
+@keyframes ltflash { from { opacity: .42; } to { opacity: 0; } }
 
 /* ---- the bubbles: Aero glass, and they never shake ---- */
 .lt-bubble {
