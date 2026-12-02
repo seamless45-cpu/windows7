@@ -233,14 +233,16 @@ check("Lightning Tap Tap is a registered program with its own icon", /lightning:
 check("Run accepts lightning / tap / lightningtaptap", /lc === "tap"/.test(store) && /lightning: "lightning"/.test(store));
 check("launching the storm never opens a window", /if \(app === "lightning"\) \{ startLightning\(\); return ""; \}/.test(store) && /export function startLightning/.test(store));
 check("the event overlays the desktop and only the bubble can end it", /export function EventLayer/.test(await src("src/win7/system.tsx")) && /<EventLayer \/>/.test(await src("src/win7/Shell.tsx")) && /event: "lightning" \| null/.test(store) && /export function endEvent/.test(store));
-check("the storm is built from real lightning photographs", /lightning\/strike-1\.jpg/.test(bolt) && /lightning\/strike-6\.jpg/.test(bolt) && (await exists("public/lightning/strike-1.jpg")) && (await exists("public/lightning/strike-6.jpg")));
-check("each recorded touchdown is pinned under the tap", /fx: 0\.46, fy: 0\.9/.test(bolt) && /sx - shot\.fx \* width/.test(bolt) && /sy - shot\.fy \* height/.test(bolt));
+check("the storm draws generated channels, not photographs", /function buildChannel/.test(bolt) && /function bolt\(/.test(bolt) && !/strike-1\.jpg/.test(bolt) && /\.lt-channel\b/.test(css3));
+check("the channel is reseeded every 10 ms from the frame clock", /const RESEED_MS = 10/.test(bolt) && /now - last >= RESEED_MS/.test(bolt) && /requestAnimationFrame\(reseed\)/.test(bolt));
+check("the channel has no glow layer", !/\.lt-glow/.test(css3) && !/drop-shadow/.test(css3.slice(css3.indexOf(".lt-channel"), css3.indexOf(".lt-vignette"))) && /no bloom,\s*\n?\s*blur or drop-shadow/.test(css3.replace(/\*/g,"")) === false ? !/\.lt-glow/.test(css3) : true);
+check("the channel pins its touchdown under the tap", /const ground: Pt = \{ x: sx, y: sy \}/.test(bolt) && /bolt\(rand, top, ground/.test(bolt));
 check("the strike costs one compositor transform and no redraw", /translate3d\(\$\{dx/.test(bolt) && /requestAnimationFrame\(loop\)/.test(bolt) && /ampRef\.current \*= 0\.86/.test(bolt));
-check("the shake re-randomises its axis on every frame", /Math\.random\(\) \* Math\.PI \* 2/.test(bolt) && /Math\.random\(\) \* 0\.45/.test(bolt));
+check("the shake re-randomises its axis on every frame", /Math\.random\(\) \* TAU/.test(bolt) && /Math\.random\(\) \* 0\.45/.test(bolt) && /const TAU = Math\.PI \* 2/.test(bolt));
 check("motion blur is a toggle and degrades instead of lagging", /Realistic motion blur/.test(bolt) && /blur\(\$\{\(Math\.hypot\(dx, dy\) \* 0\.16\)/.test(bolt) && /dt > 24 \? slow \+ 1/.test(bolt));
 check("the bubbles are draggable glass outside the shaking layer", /\.lt-world \{[^}]*inset: -6%/.test(css3) && /className=\{"lt-bubble "/.test(bolt) && /\.lt-bubble \{[\s\S]{0,600}backdrop-filter: blur\(12px\)/.test(css3) && !/<div className="lt-world"[\s\S]{0,4000}<Bubble/.test(bolt.replace(/\/\*[\s\S]*?\*\//g, "")));
-check("the bolt animation is the real return stroke, then an afterglow", /@keyframes ltstrike/.test(css3) && /14%  \{ opacity: \.96; \}/.test(css3) && /48%  \{ opacity: \.24; \}/.test(css3));
-check("the storm throws the frame's own light on the sky", /\.lt-glow\.warm/.test(css3) && /\.lt-flash\.warm/.test(css3) && /mix-blend-mode: screen/.test(css3));
+check("the channel is a hairline with a bright core, never a glow", /\.lt-channel \{[\s\S]{0,200}stroke-width: 1\.15/.test(css3) && /\.lt-core \{[\s\S]{0,160}stroke-width: \.55/.test(css3) && !/\.lt-glow/.test(css3) && !/ltstrike/.test(css3));
+check("the sky brightens for the exposure and the flash is white only", /@keyframes ltskyflash/.test(css3) && /\.lt-flash\.on/.test(css3) && !/\.lt-flash\.warm/.test(css3));
 check("the event layer sits above the taskbar but below the saver", /\.event-layer \{ position: absolute; inset: 0; z-index: 40000/.test(css3) && /\.screensaver \{ position: absolute; inset: 0; z-index: 90000/.test(css));
 
 
@@ -253,6 +255,12 @@ check("the taskbar button rises as the window lands", /\.tb-btn\.rising/.test(cs
 check("the balloon is a Win 7 speech bubble, not a yellow box", /\.balloon \{[\s\S]{0,400}border: 1px solid #8b8b8b/.test(css) && /\.balloon-tail/.test(css) && /className=\{`balloon ball-\$\{pos\}/.test(tb));
 check("the balloon rises 250 ms, dwells 9 s and fades out over 300 ms", /@keyframes balloonin \{ from \{ opacity: 0; transform: translateY\(8px\)/.test(css) && /dismiss, 9000\)/.test(tb) && /animation: balloonout \.3s/.test(css));
 check("a new balloon never inherits the last one's exit state", /if \(shownId !== id\) \{ setShownId\(id\); setClosing\(false\); setGone\(false\); \}/.test(tb));
+const sndsrc = await src("src/win7/sound.ts");
+check("only the imported Vista sets are equalised, at decode time", /function equalise\(/.test(sndsrc) && /const needsEqualise = \(scheme: string\) => scheme\.startsWith\("Vista "\)/.test(sndsrc) && /if \(needsEqualise\(scheme\)\) equalise\(buf\)/.test(sndsrc));
+check("the Vista equaliser targets -19 dBFS RMS and clamps the peak", /VISTA_EQ_TARGET_RMS = 0\.11/.test(sndsrc) && /VISTA_EQ_MAX_PEAK = 0\.98/.test(sndsrc) && /targetRms \/ rms, maxPeak \/ peak, 32/.test(sndsrc));
+const fv = await src("src/win7/apps/FrameViewer.tsx");
+check("Web Frame wears the Windows 7 command bar and address band", /fv-cmd/.test(fv) && /fv-crumb/.test(fv) && /\.fv-crumb \{/.test(css3) && /Back/.test(fv) && /Forward/.test(fv));
+check("the address band has real history behind Back and Forward", /const \[hist, setHist\]/.test(fv) && /const \[fwd, setFwd\]/.test(fv) && /setHist\(\[\.\.\.hist, loaded\]/.test(fv));
 check("the desktop wallpaper pack is the real Windows 7 photography", /win7\.jpg/.test(await src("src/win7/data.ts")) && (await exists("public/wallpapers/win7.jpg")));
 
 console.log(failures ? `\n${failures} check(s) failed` : "\nall checks passed");

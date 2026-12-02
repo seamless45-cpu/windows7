@@ -386,7 +386,11 @@ const WindowFrame = memo(function WindowFrame({ win, active, peek, wx, wy, ww, w
     if (fixed || !animationsEnabled || reduced) return;
     const el = ref.current;
     if (!el) return;
-    const btn = document.querySelector<HTMLElement>(`[data-tbkey="${APPS[win.app]?.group || win.app}"]`);
+    /* the taskbar button this frame belongs to. Grouping can rename the key
+       ("group"), and a restored window may still be the only member of its
+       group, so fall back to the app name before giving up. */
+    const key = APPS[win.app]?.group || win.app;
+    const btn = document.querySelector<HTMLElement>(`[data-tbkey="${key}"]`) || document.querySelector<HTMLElement>(`[data-app="${win.app}"]`);
     const br = btn?.getBoundingClientRect();
     const sc = view.scale || 1;
     const frame = win.max ? { x: wx, y: wy, w: ww, h: wh } : { x: win.x, y: win.y, w: win.w, h: win.h };

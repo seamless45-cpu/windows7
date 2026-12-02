@@ -736,36 +736,82 @@ the radial top bloom) is unchanged, because it was already the DWM structure.
 ## Lightning Tap Tap (`lightning.exe`)
 
 A full-screen **event**, not a window. Run it from the Start menu, the Run box
-(`lightning`, `lightning.exe`, `tap`, `lightningtapap`) or Control Panel → Programs; it
+(`lightning`, `lightning.exe`, `tap`, `lightningtaptap`) or Control Panel → Programs; it
 closes its own launch window immediately and takes the desktop like a screen saver, above the
 taskbar (`z-index: 40000`, below the saver's 90000) and with no taskbar button.
 
-- **The bolts are real photographs.** Six genuine long-exposure storm frames in
-  `public/lightning/` (a multi-strike field, an amber treeline bolt, a dark-sky portrait
-  channel, a night ocean strike with city lights, a purple ocean bolt, a forked strike over
-  water). Each entry in the `STRIKES` table records `fx`/`fy`, the point where its channel
-  touches down as a fraction of the frame; measured off the frames with a luminance scan
-  (>210/255), not guessed. A tap places that frame so the touchdown lands under the pointer,
-  radially masks its edges into the standing sky, and screen-blends it in.
-- **The strike is an exposure, not a fade.** `.lt-bolt` runs the real return-stroke envelope:
-  bright, a dip, a restrike, a second restrike, then a decaying afterglow (0/4/9/14/20/30/48/
-  100 % keyframes), plus a `--i`-tinted bloom and a full-screen flash warmed or cooled to the
-  frame's own sky.
+- **The channel is generated, not photographed.** There is no image data in the storm at all
+  (`public/lightning/` has been removed). `bolt()` builds each channel by **recursive midpoint
+  displacement**: it starts from the straight chord between the cloud base and the touchdown,
+  displaces the midpoint perpendicular to the chord, then recurses on both halves, shrinking
+  the displacement by 0.52 each level. The endpoints are never displaced, so the channel
+  **lands exactly on the tap**; the fractal dimension is the character of a stepped leader.
+  `buildChannel()` adds 2–4 branches that leave the trunk at 22–68° *with a downward
+  component* (branches never travel upward), a sibling stroke a little to one side (70 % of
+  strikes) and an occasional far-field channel (35 %), which is the composition of a real
+  photographed flash.
+- **10 ms channel reseeding.** The strike's first frame is painted synchronously, then a
+  `requestAnimationFrame` loop re-walks the channel every **10 ms** (`RESEED_MS`), with a fresh
+  seed each time, for the 420 ms the strike lasts — about 40 new channel geometries. On a
+  120 Hz panel that is one reseed per 10 ms as specified; on a 60 Hz panel it is one per
+  frame, because reseeding faster than the display can show would be thrown-away work. The
+  path `d` is written straight onto the two `<path>` elements from the loop, so a reseed costs
+  no React render. This flicker between neighbouring paths is what a real channel does as it
+  re-ionises on each return stroke.
+- **No glow layers.** The stroke is one hairline (`.lt-channel`, 1.15 px, non-scaling) plus a
+  thinner white core for the peak-current instant (`.lt-core`, 0.55 px). There is deliberately
+  no blur, bloom or drop-shadow on the channel; the only light is a short white exposure flash
+  (`.lt-flash.on`, 420 ms) and a one-shot sky brightening. The sky itself is layered CSS
+  gradients (`radial-gradient` cloud decks over a vertical storm gradient), not a photograph.
 - **The shake is 120 Hz by construction.** One `requestAnimationFrame` loop reads a target
   amplitude, picks a **random angle** every frame (`Math.random() * 2π`, random magnitude,
   vertical share damped to 0.7) and writes `translate3d` onto the storm layer. On a 120 Hz
   panel that is 120 retargets a second; on a 60 Hz panel it is one per frame — the shake can
   never run faster than the display, and it never accumulates a delta, so there is nothing to
-  drift or stutter. The envelope decays by ×0.86 per frame.
+  drift. The envelope decays by ×0.86 per frame.
 - **Motion blur is real, and free when off.** The same loop writes
-  `filter: blur(‖(dx,dy)‖ × 0.16 px)`, so a violent frame smears more than a settling one.
-  The bubble toggle sets `filter: none` outright. A frame-time guard drops the blur
-  automatically if the display cannot hold ~24 ms frames (`autoOff`, shown in the label), so
-  the effect degrades instead of lagging.
+  `filter: blur(‖(dx,dy)‖ × 0.16 px)` on the layer, so a violent frame smears more than a
+  settling one. The bubble toggle sets `filter: none` outright. A frame-time guard drops the
+  blur automatically if the display cannot hold ~24 ms frames (`autoOff`, shown in the label),
+  so the effect degrades instead of lagging.
 - **Bubbles never shake.** They are siblings of `.lt-world`, not children, with
-  `backdrop-filter` glass, a 268 px control bubble (motion blur, shake, flash, thunder, test
-  strike, **End event**) and a 76 px round strike bubble; both drag by pointer capture, clamp
+  `backdrop-filter` glass: a 268 px control bubble (motion blur, shake, flash, thunder, test
+  strike, **End event**) and a 76 px round strike bubble. Both drag by pointer capture, clamp
   to the viewport, and remember their positions (`win7.lightning.ctrl` / `.fire`).
 - **Ending it.** `End event` (or `Esc`) clears `state.event`; that is the only way out, and
   nothing behind the overlay is clickable while it runs. Thunder is the existing synthesiser
   (`playThunder`), one distance-randomised crack per strike.
+
+## Vista sound sets: the level problem (fixed)
+
+The four Vista schemes ship as the genuine Vista RTM recordings, imported at 22 kHz mono. They
+were also **~18–20 dB quieter than the Windows 7 set**, which is why choosing them felt like
+the speakers had been muted. Measured on the decoded PCM of the shipped files:
+
+| set | peak | RMS over active audio |
+| --- | --- | --- |
+| Windows Default | −1 … −7 dBFS | −17.6 dBFS (median clip) |
+| Vista Default | −17 … −41 dBFS | −35.6 dBFS (median clip) |
+
+The Vista clips are also unmastered relative to *each other* — `menu` peaks 24 dB below
+`ringout` — so one master fader cannot fix it: raising everything clips the loud clips and
+still leaves the quiet ones quiet.
+
+`sound.ts` now equalises **only** the imported Vista sets, once, at decode time (`equalise()`):
+it measures RMS over samples above −60 dBFS (so silence between phrases does not drag the
+measurement down), scales the clip to a −19 dBFS target, and clamps the result so no peak
+exceeds −2 dBFS, with a ×32 cap. Measured after: median RMS **−20.6 dBFS** with max peak
+−0.2 dBFS — within a few dB of the Windows 7 set, nothing clipping. The Windows 7 set is never
+touched; it is already mastered.
+
+## "Web based" → Windows 7 UI: Web Frame becomes IE8's chrome
+
+Web Frame was a bare "paste a link" box with modern flat buttons. It now wears the browser
+chrome Windows 7 actually had (`FrameViewer.tsx`):
+
+- A **command bar** with labelled glass buttons — *Back* / *Forward* (real history state, both
+  disabled when empty), *External* — instead of icon-only squares.
+- An **address band** with a **breadcrumb**: the site's host in a tinted crumb, the path and
+  query in a dimmer one, then the editable field, a Go arrow and Refresh. The address field
+  keeps its Aero inset shadow and blue focus ring.
+- `hostOf()`/`URL` parse the loaded address for the crumb, so it follows every navigation.
