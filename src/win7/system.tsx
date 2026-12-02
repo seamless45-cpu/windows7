@@ -10,6 +10,7 @@ import { userPic } from "./data";
 import { WALLPAPERS } from "./data";
 import { playSys, startBlueScreenStutter, stopBlueScreenStutter } from "./sound";
 import { Mystify, Text3D, Bubbles, Ribbons, Photos, BlueScreenSaver } from "./Screensavers";
+import { LightningTapTap } from "./apps/Lightning";
 import { useAutoFocus } from "./softKeyboard";
 
 const LOGIN_BG = WALLPAPERS[0].css;
@@ -400,6 +401,22 @@ export function AltTab() {
         </div>
         <div className="alttab-title">{cur?.title}</div>
       </div>
+    </div>
+  );
+}
+
+/* -------------------------------------------------------------- events */
+/**
+ * Full-screen events a program can start and only its own bubble can end.
+ * They sit above the desktop and the taskbar (so nothing is clickable behind
+ * them) but below the screen saver and the power screens.
+ */
+export function EventLayer() {
+  const ev = useStore((s) => s.event);
+  if (!ev) return null;
+  return (
+    <div className="event-layer" aria-label="Lightning Tap Tap">
+      <LightningTapTap win={{ id: "event", app: "lightning", title: "Lightning Tap Tap", x: 0, y: 0, w: 0, h: 0, min: false, max: false, z: 0, props: {} }} />
     </div>
   );
 }

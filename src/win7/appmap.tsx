@@ -11,6 +11,7 @@ import { IE } from "./apps/IE";
 import { Chrome } from "./apps/Chrome";
 import { FrameViewer } from "./apps/FrameViewer";
 import { BSODSimulator } from "./apps/BSODSim";
+import { LightningTapTap } from "./apps/Lightning";
 import { PrintManagement, ComponentServices, OdbcAdmin, FileSignature, RecoveryDisc, ColorManagement, DisplaySwitch, NetworkProjector, AdminTools, IscsiInitiator, AuthorizationManager } from "./apps/Inbox7";
 import { WindowsActivation, UpdateInstaller, ConnectToNetwork, WindowColor, HelpTopics, TouchCalibration, FaxCoverEditor, DiskDefragmenter, SyncCenterWizard } from "./apps/SystemTools7";
 import { Cmd, TaskManager, HelpApp, SnippingTool, Minesweeper } from "./apps/SystemApps";
@@ -60,6 +61,7 @@ export const COMPONENTS: Record<string, React.ComponentType<{ win: Win }>> = {
   printmgmt: PrintManagement,
   admintools: AdminTools,
   bsod: BSODSimulator,
+  lightning: LightningTapTap,
   iscsi: IscsiInitiator,
   azman: AuthorizationManager,
   compsvc: ComponentServices,

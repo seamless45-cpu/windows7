@@ -2467,3 +2467,110 @@ body.col-resize { cursor: col-resize; }
 .blackout.hibernate { gap: 18px; }
 .hib-moon { width: 96px; height: 96px; border-radius: 50%; background: radial-gradient(circle at 34% 32%, #f4f8ff, #9fb4cc 58%, #59677a); box-shadow: 0 0 40px rgba(150,190,255,.35), inset -12px -10px 0 rgba(0,0,0,.28); }
 .boot-resume { margin-top: 10px; font-size: 11.5px; color: #9fb0c6; letter-spacing: .2px; }
+
+/* ==================== Lightning Tap Tap (lightning.exe) ==================== */
+/* A full-screen event, not a window: it covers the desktop and the taskbar so
+   nothing behind it can be clicked, but it sits under the screen saver, the
+   UAC/secure desktop and the power screens. */
+.event-layer { position: absolute; inset: 0; z-index: 40000; }
+.lt-root { position: absolute; inset: 0; overflow: hidden; background: #05070f; cursor: crosshair; touch-action: none; }
+/* The storm. This is the ONLY element that shakes, and it is promoted to its
+   own compositor layer with translate3d + will-change, so a strike costs one
+   transform per frame — no layout, no repaint of the photos inside it. */
+.lt-world { position: absolute; inset: -6%; will-change: transform; transform: translate3d(0,0,0); backface-visibility: hidden; contain: paint; }
+/* the sky photograph the storm is currently standing on */
+.lt-sky { position: absolute; inset: 0; background-size: cover; background-position: center 62%; filter: brightness(.72) saturate(1.05); }
+.lt-sky::after { /* the whole sky lights up for a frame when a bolt lands */ content: ""; position: absolute; inset: 0; background: radial-gradient(ellipse 60% 50% at 50% 40%, rgba(190,215,255,.22), transparent 70%); }
+/* the bolt: one of the real photographs, positioned so its own touchdown sits
+   on the tap point and softened into the sky by a mask. Screen blending means
+   only the bright channel and its glow are added to the storm. */
+.lt-bolt {
+  position: absolute; pointer-events: none; user-select: none;
+  mix-blend-mode: screen;
+  filter: brightness(1.45) contrast(1.18) saturate(.8);
+  animation: ltstrike .62s steps(1, end) forwards;
+  will-change: opacity;
+}
+/* the return stroke: bright, then a restrike, then the afterglow dies away */
+@keyframes ltstrike {
+  0%   { opacity: 0; }
+  4%   { opacity: 1; }
+  9%   { opacity: .3; }
+  14%  { opacity: .96; }
+  20%  { opacity: .38; }
+  30%  { opacity: .82; }
+  48%  { opacity: .24; }
+  100% { opacity: 0; }
+}
+/* the light the bolt throws on the clouds around it */
+.lt-glow {
+  position: absolute; width: 70vmax; height: 70vmax; pointer-events: none;
+  transform: translate(-50%, -60%);
+  background: radial-gradient(circle, rgba(200,220,255,calc(.55 * var(--i, 1))) 0%, rgba(150,180,255,.22) 22%, rgba(110,150,230,.08) 45%, transparent 70%);
+  animation: ltglow .55s ease-out forwards;
+  mix-blend-mode: screen;
+}
+.lt-glow.warm { background: radial-gradient(circle, rgba(255,232,200,calc(.6 * var(--i, 1))) 0%, rgba(255,200,150,.22) 22%, rgba(200,140,110,.08) 45%, transparent 70%); }
+@keyframes ltglow { from { opacity: .95; transform: translate(-50%, -60%) scale(.85); } to { opacity: 0; transform: translate(-50%, -60%) scale(1.25); } }
+.lt-vignette { position: absolute; inset: 0; pointer-events: none; background: radial-gradient(ellipse 80% 70% at 50% 45%, transparent 40%, rgba(0,0,0,.55) 100%); }
+/* the exposure flash over the whole screen */
+.lt-flash { position: absolute; inset: 0; pointer-events: none; background: #dfe9ff; mix-blend-mode: screen; animation: ltflash .42s ease-out forwards; }
+.lt-flash.warm { background: #ffe6c8; }
+@keyframes ltflash { from { opacity: .55; } to { opacity: 0; } }
+
+/* ---- the bubbles: Aero glass, and they never shake ---- */
+.lt-bubble {
+  position: absolute; z-index: 6;
+  border-radius: 14px;
+  background:
+    linear-gradient(160deg, rgba(255,255,255,.5), rgba(255,255,255,.12) 42%, rgba(255,255,255,.04) 60%, rgba(255,255,255,.18)),
+    rgba(28,42,66,.62);
+  border: 1px solid rgba(255,255,255,.5);
+  box-shadow: 0 0 0 1px rgba(0,0,0,.35), inset 0 1px 0 rgba(255,255,255,.75), inset 0 0 22px rgba(255,255,255,.14), 0 14px 34px rgba(0,0,0,.55);
+  backdrop-filter: blur(12px) saturate(1.4); -webkit-backdrop-filter: blur(12px) saturate(1.4);
+  color: #eaf3ff; cursor: grab; touch-action: none;
+  animation: ltpop .22s cubic-bezier(.2,.7,.3,1) both;
+}
+.lt-bubble:active { cursor: grabbing; }
+@keyframes ltpop { from { opacity: 0; transform: scale(.9); } to { opacity: 1; transform: none; } }
+.lt-ctl { width: 268px; padding: 10px 12px 12px; }
+.lt-ctl.mini { width: 52px; height: 52px; border-radius: 50%; padding: 0; display: flex; align-items: center; justify-content: center; }
+.lt-mini { display: flex; flex-direction: column; align-items: center; line-height: 1.1; font-size: 11px; }
+.lt-head { display: flex; align-items: center; gap: 7px; margin-bottom: 2px; }
+.lt-head b { font-size: 12.5px; color: #fff; text-shadow: 0 1px 2px rgba(0,0,0,.6); }
+.lt-x { margin-left: auto; width: 18px; height: 16px; border-radius: 3px; border: 1px solid rgba(255,255,255,.45); background: rgba(255,255,255,.12); position: relative; padding: 0; cursor: pointer; }
+.lt-x i { position: absolute; left: 4px; right: 4px; top: 6px; height: 2px; background: #eaf3ff; border-radius: 1px; }
+.lt-x:hover { background: rgba(255,255,255,.3); }
+.lt-sub { font-size: 11px; color: #b9cde8; margin: 3px 0 8px; }
+.lt-row { display: flex; align-items: center; gap: 7px; font-size: 11.5px; margin: 5px 0; }
+.lt-row > span { width: 46px; color: #cfe0f5; }
+.lt-row em { font-style: normal; width: 36px; text-align: right; color: #a9c6ea; }
+.lt-row input[type="checkbox"] { width: 13px; height: 13px; margin: 0; }
+.lt-btns { display: flex; gap: 6px; margin-top: 9px; }
+.lt-btn {
+  flex: 1; height: 24px; border-radius: 4px; font: inherit; font-size: 11.5px; color: #eaf3ff; cursor: pointer;
+  border: 1px solid rgba(255,255,255,.45);
+  background: linear-gradient(rgba(255,255,255,.3), rgba(255,255,255,.08) 48%, rgba(255,255,255,.02) 52%, rgba(255,255,255,.14));
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.65);
+}
+.lt-btn:hover { background: linear-gradient(rgba(190,225,255,.5), rgba(120,180,240,.25) 48%, rgba(90,150,220,.2) 52%, rgba(140,200,250,.3)); }
+.lt-btn.end { border-color: rgba(255,190,180,.6); color: #ffe8e2; }
+.lt-btn.end:hover { background: linear-gradient(rgba(255,170,150,.55), rgba(210,80,60,.45)); }
+.lt-foot { font-size: 10px; color: #93aac6; margin: 7px 0 0; }
+/* the big round strike bubble */
+.lt-fire { width: 76px; height: 76px; border-radius: 50%; padding: 0; display: flex; align-items: center; justify-content: center; }
+.lt-fire-btn {
+  width: 100%; height: 100%; border-radius: 50%; border: 0; background: transparent; cursor: pointer;
+  display: flex; align-items: center; justify-content: center; color: #ffe9a8;
+  filter: drop-shadow(0 0 8px rgba(255,225,150,.75));
+}
+.lt-fire-btn:hover { filter: drop-shadow(0 0 14px rgba(255,235,180,1)); }
+.lt-fire-btn:active { transform: scale(.94); }
+.lt-hint {
+  position: absolute; left: 50%; bottom: 9vh; transform: translateX(-50%);
+  padding: 7px 16px; border-radius: 16px; font-size: 12.5px; color: #eaf3ff;
+  background: rgba(10,20,36,.55); border: 1px solid rgba(255,255,255,.28);
+  backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+  animation: lthint 3.4s ease-out forwards; pointer-events: none;
+}
+@keyframes lthint { 0%,70% { opacity: 1; } 100% { opacity: 0; } }

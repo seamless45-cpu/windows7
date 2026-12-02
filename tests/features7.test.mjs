@@ -225,5 +225,35 @@ check("the simulator has a working menu bar", /className="bsim-menubar"/.test(bs
 check("the simulator has the shell's multi-pane status bar", /bsim-pane/.test(bsim) && /bsim-pane-r/.test(css2));
 check("the preview is a 4:3 monitor on the real blue", /bsim-monitor/.test(bsim) && /aspect-ratio: 4 \/ 3/.test(css2));
 
+
+/* ------------------------------------------------- Lightning Tap Tap (storm) */
+const bolt = await src("src/win7/apps/Lightning.tsx");
+const css3 = await src("src/app/win7-apps.css");
+check("Lightning Tap Tap is a registered program with its own icon", /lightning: \{ title: "Lightning Tap Tap"/.test(registry) && /lightning: LightningTapTap/.test(appmap) && /lightning:/.test(await src("src/win7/icons.tsx")));
+check("Run accepts lightning / tap / lightningtaptap", /lc === "tap"/.test(store) && /lightning: "lightning"/.test(store));
+check("launching the storm never opens a window", /if \(app === "lightning"\) \{ startLightning\(\); return ""; \}/.test(store) && /export function startLightning/.test(store));
+check("the event overlays the desktop and only the bubble can end it", /export function EventLayer/.test(await src("src/win7/system.tsx")) && /<EventLayer \/>/.test(await src("src/win7/Shell.tsx")) && /event: "lightning" \| null/.test(store) && /export function endEvent/.test(store));
+check("the storm is built from real lightning photographs", /lightning\/strike-1\.jpg/.test(bolt) && /lightning\/strike-6\.jpg/.test(bolt) && (await exists("public/lightning/strike-1.jpg")) && (await exists("public/lightning/strike-6.jpg")));
+check("each recorded touchdown is pinned under the tap", /fx: 0\.46, fy: 0\.9/.test(bolt) && /sx - shot\.fx \* width/.test(bolt) && /sy - shot\.fy \* height/.test(bolt));
+check("the strike costs one compositor transform and no redraw", /translate3d\(\$\{dx/.test(bolt) && /requestAnimationFrame\(loop\)/.test(bolt) && /ampRef\.current \*= 0\.86/.test(bolt));
+check("the shake re-randomises its axis on every frame", /Math\.random\(\) \* Math\.PI \* 2/.test(bolt) && /Math\.random\(\) \* 0\.45/.test(bolt));
+check("motion blur is a toggle and degrades instead of lagging", /Realistic motion blur/.test(bolt) && /blur\(\$\{\(Math\.hypot\(dx, dy\) \* 0\.16\)/.test(bolt) && /dt > 24 \? slow \+ 1/.test(bolt));
+check("the bubbles are draggable glass outside the shaking layer", /\.lt-world \{[^}]*inset: -6%/.test(css3) && /className=\{"lt-bubble "/.test(bolt) && /\.lt-bubble \{[\s\S]{0,600}backdrop-filter: blur\(12px\)/.test(css3) && !/<div className="lt-world"[\s\S]{0,4000}<Bubble/.test(bolt.replace(/\/\*[\s\S]*?\*\//g, "")));
+check("the bolt animation is the real return stroke, then an afterglow", /@keyframes ltstrike/.test(css3) && /14%  \{ opacity: \.96; \}/.test(css3) && /48%  \{ opacity: \.24; \}/.test(css3));
+check("the storm throws the frame's own light on the sky", /\.lt-glow\.warm/.test(css3) && /\.lt-flash\.warm/.test(css3) && /mix-blend-mode: screen/.test(css3));
+check("the event layer sits above the taskbar but below the saver", /\.event-layer \{ position: absolute; inset: 0; z-index: 40000/.test(css3) && /\.screensaver \{ position: absolute; inset: 0; z-index: 90000/.test(css));
+
+
+/* ---------------------------------------- animation + balloon + wallpaper rework */
+const win = await src("src/win7/Window.tsx");
+const tb = await src("src/win7/Taskbar.tsx");
+check("maximize/restore anchors the Aero edge instead of the centre", /prevG\.max && !geom\.max \? "top right"/.test(win) && /transformOrigin: origin/.test(win));
+check("close dissolves toward the pressed caption button", /closeAnchor\.current\?\.getBoundingClientRect/.test(win) && /setCloseAnchor\(e\.currentTarget\)/.test(win) && /duration: 155/.test(win));
+check("the taskbar button rises as the window lands", /\.tb-btn\.rising/.test(css) || /\.tb-btn[^\n]*rising/.test(css));
+check("the balloon is a Win 7 speech bubble, not a yellow box", /\.balloon \{[\s\S]{0,400}border: 1px solid #8b8b8b/.test(css) && /\.balloon-tail/.test(css) && /className=\{`balloon ball-\$\{pos\}/.test(tb));
+check("the balloon rises 250 ms, dwells 9 s and fades out over 300 ms", /@keyframes balloonin \{ from \{ opacity: 0; transform: translateY\(8px\)/.test(css) && /dismiss, 9000\)/.test(tb) && /animation: balloonout \.3s/.test(css));
+check("a new balloon never inherits the last one's exit state", /if \(shownId !== id\) \{ setShownId\(id\); setClosing\(false\); setGone\(false\); \}/.test(tb));
+check("the desktop wallpaper pack is the real Windows 7 photography", /win7\.jpg/.test(await src("src/win7/data.ts")) && (await exists("public/wallpapers/win7.jpg")));
+
 console.log(failures ? `\n${failures} check(s) failed` : "\nall checks passed");
 process.exit(failures ? 1 : 0);

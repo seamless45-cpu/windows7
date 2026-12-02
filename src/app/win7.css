@@ -269,6 +269,15 @@
   border-color: rgba(255,255,255,.35);
 }
 .tb-btn.kb { outline: 1px dotted #fff; outline-offset: -3px; }
+/* A button whose window is flying back in lights on the same 250 ms linear
+   curve DWM uses for the restore flight, so the motion reads as one gesture
+   from the taskbar to the frame. Transform/background only. */
+.tb-btn.rising { animation: tbrise 250ms linear both; }
+@keyframes tbrise {
+  0%   { background: linear-gradient(rgba(20,45,85,.55), rgba(40,80,140,.42)); }
+  45%  { background: linear-gradient(rgba(255,255,255,.66), rgba(210,235,255,.42)); }
+  100% { background: linear-gradient(rgba(255,255,255,.56), rgba(200,230,255,.32)); }
+}
 .tb-prog { position: absolute; left: 4px; right: 4px; bottom: 3px; height: 5px; background: rgba(0,0,0,.5); border: 1px solid rgba(255,255,255,.5); border-radius: 2px; overflow: hidden; }
 
 .tb-prog div { height: 100%; background: linear-gradient(#9cf08c, #2fb52f); }
@@ -359,8 +368,39 @@
 .ac-head { padding: 8px 10px; color: #1e3a8a; font-size: 14px; }
 .ac-list { max-height: 220px; overflow: auto; }
 .ac-item { display: flex; gap: 8px; padding: 6px 10px; border-top: 1px solid #e3e9f2; }
-.balloon { position: absolute; z-index: 10004; width: 280px; padding: 8px 10px; background: #ffffe1; border: 1px solid #333; border-radius: 6px; box-shadow: 2px 3px 6px rgba(0,0,0,.4); margin: 0 6px 4px; animation: balloonin .2s ease-out both; }
-@keyframes balloonin { from { opacity: 0; } to { opacity: 1; } }
+/* Windows 7 balloon tip: a hand-drawn speech bubble with a 4 px white keyline,
+   a 1 px grey outline, a 9 px body radius and a tail aimed at the tray. */
+.balloon {
+  position: absolute; z-index: 10004; width: 296px; padding: 9px 11px 10px;
+  color: #000; font-size: 12px; line-height: 16px; cursor: default;
+  background: #fff; border: 1px solid #8b8b8b; border-radius: 9px;
+  box-shadow: 0 2px 7px rgba(0,0,0,.35);
+  /* opacity + transform only: the rise is compositor work, never layout */
+  animation: balloonin .25s cubic-bezier(.2,.7,.3,1) both;
+  will-change: opacity, transform;
+}
+/* the inner white mat and the soft second keyline that make it read as a
+   piece of paper rather than a tooltip */
+.balloon::before {
+  content: ""; position: absolute; inset: 3px; border-radius: 6px;
+  border: 1px solid #f0f0f0; pointer-events: none;
+}
+/* the tail: a rotated square with the same border, masked by the body so no
+   seam shows between them */
+.balloon-tail {
+  position: absolute; width: 12px; height: 12px; background: #fff;
+  border: 1px solid #8b8b8b; transform: rotate(45deg);
+}
+.balloon.ball-bottom .balloon-tail { bottom: -7px; right: 26px; border-top: 0; border-left: 0; }
+.balloon.ball-top .balloon-tail { top: -7px; right: 26px; border-bottom: 0; border-right: 0; }
+.balloon.ball-left .balloon-tail { left: -7px; bottom: 18px; border-top: 0; border-right: 0; }
+.balloon.ball-right .balloon-tail { right: -7px; bottom: 18px; border-bottom: 0; border-left: 0; }
+.balloon-h { display: flex; gap: 7px; align-items: center; margin-bottom: 4px; position: relative; z-index: 1; }
+.balloon-h b { font-weight: 700; }
+.balloon-h span.balloon-x { margin-left: auto; color: #666; font-size: 11px; padding: 0 2px; cursor: pointer; }
+.balloon-h span.balloon-x:hover { color: #000; }
+.balloon-body { position: relative; z-index: 1; }
+@keyframes balloonin { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
 .balloon-h { display: flex; gap: 6px; align-items: center; margin-bottom: 3px; } .balloon-h span { margin-left: auto; color: #555; }
 
 /* ---------- start menu ---------- */
@@ -886,9 +926,10 @@ textarea.w7input { height: auto; padding: 3px; }
 .cb { transition: background-color .1s ease-out, box-shadow .1s ease-out, filter .1s ease-out; }
 .cb:active { filter: brightness(.94); }
 
-/* Balloon tips slide up out of the notification area. */
-.balloon { animation: balloonin .2s ease-out both, balloonout .28s ease-in forwards; animation-delay: 0s, 9s; }
-@keyframes balloonout { to { opacity: 0; } }
+/* A balloon that is dismissed (clicked or timed out) fades and settles back
+   down over 300 ms — it never pops out of existence. */
+.balloon.closing { animation: balloonout .3s cubic-bezier(.4,0,.6,1) forwards; pointer-events: none; }
+@keyframes balloonout { from { opacity: 1; transform: none; } to { opacity: 0; transform: translateY(6px); } }
 
 /* Dialogs: Windows 7 fades a modal dialog in behind a dimmed owner window. */
 .modal-dim { animation: fadein .2s ease-out both; }

@@ -27,6 +27,9 @@ export const APPS: Record<string, AppMeta> = {
   touchcal: { title: "Tablet PC Settings", icon: "osk", w: 620, h: 500, single: true, exe: "tabcal.exe", desc: "Calibrate pen and touch input" },
   faxcover: { title: "Fax Cover Page Editor", icon: "printer", w: 820, h: 580, single: true, exe: "fxscover.exe", desc: "Design the cover page for a fax" },
   defrag: { title: "Disk Defragmenter", icon: "driveFixed", w: 780, h: 540, single: true, exe: "dfrgui.exe", desc: "Consolidate fragmented files on the disk" },
+  /* fun: it starts as a full-screen event with its own bubbles, so the window
+     closes itself the moment the storm is running */
+  lightning: { title: "Lightning Tap Tap", icon: "lightning", w: 720, h: 480, single: true, exe: "lightning.exe", desc: "Tap to strike real lightning and shake the whole screen" },
   bsod: { title: "Blue Screen of Death Simulator", icon: "bsod", w: 900, h: 640, single: true, exe: "bsod.exe", desc: "Reproduce a Windows 7 bug check, the dump and the Ctrl+ScrollLock crash" },
   admintools: { title: "Administrative Tools", icon: "services", w: 760, h: 520, single: true, exe: "control.exe", desc: "The Administrative Tools folder: every management console in one place" },
   iscsi: { title: "iSCSI Initiator Properties", icon: "drive", w: 620, h: 480, single: true, exe: "iscsicpl.exe", desc: "Connect this computer to a storage device over the network" },

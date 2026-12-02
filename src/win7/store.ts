@@ -203,6 +203,10 @@ export interface State {
   screen: { w: number; h: number };
   runDialog: boolean;
   screensaverOn: boolean;
+  /** a full-screen "event" the user started from a program and ends from its own
+   *  bubble control (Lightning Tap Tap). It owns the screen like a screen saver
+   *  but is not on a timer and does not lock. */
+  event: "lightning" | null;
   rev: number;
   flip: { ids: string[]; idx: number } | null;
   taskbarIdx: number | null;
@@ -650,6 +654,7 @@ function init(): State {
     screen: { w: 1280, h: 720 },
     runDialog: false,
     screensaverOn: false,
+    event: null,
     rev: 0,
     flip: null,
     taskbarIdx: null,
@@ -1106,6 +1111,9 @@ export function setWin(id: string, p: Partial<Win>) {
 export function openApp(app: string, props: any = {}, opts: Partial<Win> = {}): string { // eslint-disable-line @typescript-eslint/no-explicit-any
   const meta = APPS[app];
   if (!meta) return "";
+  /* Programs that take over the screen (the lightning storm) never open a
+     window at all: launching them starts the event and returns no window id. */
+  if (app === "lightning") { startLightning(); return ""; }
   if (meta.exe && !meta.noTask && !meta.hidden) {
     const e = EVENT_IDS.appError;
     logEvent("Information", e.source, 1000, `${meta.exe} started (${meta.title}).`, "Application");
@@ -1622,6 +1630,7 @@ const RUN_MAP: Record<string, string> = {
   displayswitch: "displayswitch", netproj: "netproj", // Ctrl+P (projector) and the Accessories verb
   admintools: "admintools", iscsi: "iscsi", iscsicpl: "iscsi", azman: "azman",
   bsod: "bsod", crashsim: "bsod", bscrnsim: "bsod",
+  lightning: "lightning", tap: "lightning", tapstrike: "lightning", lightningtaptap: "lightning",
 };
 export function runCommand(raw: string): boolean {
   let cmd = raw.trim();
@@ -1736,6 +1745,7 @@ export function runCommand(raw: string): boolean {
   if (lc === "printmanagement.msc") return openApp("printmgmt"), true;
   if (lc === "iscsicpl.exe" || lc === "iscsicpl") return openApp("iscsi"), true;
   if (lc === "bsod" || lc === "bsod.exe" || lc === "crashsim" || lc === "bluescreen" || lc === "bscrnsim") return openApp("bsod"), true;
+  if (lc === "lightning" || lc === "lightning.exe" || lc === "tap" || lc === "lightningtaptap") return startLightning(), true;
   if (lc === "azman.msc" || lc === "azman") return openApp("azman"), true;
   if (lc === "admintools" || lc === "administrative tools" || lc === "admin tools" || lc === "administrative_tools.msc") return openApp("admintools"), true;
   if (lc === "odbcad32.exe") return openApp("odbcad"), true;
@@ -1876,6 +1886,20 @@ export function powerButton() {
     return setState({ power: "boot" });
   }
   if (state.power === "desktop") return hibernate();
+}
+
+/**
+ * Start a full-screen event. The program that launches it gets out of the way:
+ * no window, no taskbar button, just the event and its own bubble controls.
+ */
+export function startLightning() {
+  if (state.power !== "desktop") return;
+  setState({ event: "lightning", startOpen: false, flyout: null, menu: null, jumplist: null });
+  logEvent("Information", "Application", 1000, "lightning.exe started the Lightning Tap Tap event.", "Application");
+}
+
+export function endEvent() {
+  setState({ event: null });
 }
 
 export function shutdown() {

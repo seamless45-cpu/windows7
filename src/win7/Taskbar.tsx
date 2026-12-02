@@ -1,5 +1,5 @@
 "use client";
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   useStore, getState, setState, setSettings, openApp, focusWin, minWin, closeWin, toggleStart, toggleFlyout, showMenu, showDesktop, tbThick, workArea, view, setWin, openCP, openPath,
   notify, lsGet, Win, MenuItem, lock, openJumpList, taskbarActivate, TASKBAR_BAR_IDS, TaskbarBar, openNode, deviceRemoved,
@@ -389,11 +389,22 @@ export function Taskbar() {
                 data-app={g.app}
                 data-tbkey={g.key}
                 className={"tb-btn" + (g.wins.length ? " run" : "") + (g.wins.length > 1 ? " multi" : "") + (active ? " active" : "") + (sep ? " labeled" : "") + (taskbarIdx === groupIdx ? " kb" : "")}
-                onClick={(e) => (e.shiftKey ? openApp(g.app) : activate(g))}
+                onClick={(e) => {
+                  const el = e.currentTarget;
+                  /* the window is about to fly in: the button lights on the same
+                     linear curve the minimize flight runs, so the eye is led
+                     from the taskbar up to the frame */
+                  if (g.wins.some((w) => w.min)) {
+                    el.classList.remove("rising");
+                    requestAnimationFrame(() => el.classList.add("rising"));
+                  }
+                  if (e.shiftKey) openApp(g.app); else activate(g);
+                }}
                 onKeyDown={trackKey}
                 onAuxClick={(e) => e.button === 1 && openApp(g.app)}
                 onContextMenu={(e) => jump(e, g)}
                 onPointerDown={(e) => e.stopPropagation()}
+                onAnimationEnd={(e) => { if (e.animationName === "tbrise") e.currentTarget.classList.remove("rising"); }}
                 onMouseMove={(e) => {
                   const r = e.currentTarget.getBoundingClientRect();
                   e.currentTarget.style.setProperty("--mx", e.clientX - r.left + "px");
@@ -662,14 +673,60 @@ function Flyouts() {
   );
 }
 
+/**
+ * A notification-area balloon tip.
+ *
+ * Windows 7 balloons are hand-drawn speech bubbles, not toasts: a 4 px-wide
+ * white border, a 1 px grey keyline, a rounded 9 px body, a small drop shadow,
+ * and a triangular tail pointing at the notification area (sideways when the
+ * taskbar is vertical). They rise into place over ~250 ms, sit for about nine
+ * seconds, then fade out over ~300 ms; clicking dismisses them at once.
+ *
+ * The fade is opacity only — the "rise" is done with `transform`, both
+ * compositor properties, so a balloon never has to lay out the taskbar.
+ */
 function Balloon() {
   const b = useStore((s) => s.balloon);
   const s = useStore((st) => st.settings);
-  if (!b) return null;
+  const [closing, setClosing] = useState(false);
+  const [gone, setGone] = useState(false);
+  const id = b?.id ?? "";
+  /* a new balloon must not inherit the previous one's exit state; the check
+     happens during render, which is React's supported way to derive state from
+     a changing prop without a second render pass */
+  const [shownId, setShownId] = useState(id);
+  if (shownId !== id) { setShownId(id); setClosing(false); setGone(false); }
+  const dismiss = useCallback(() => {
+    setClosing(true);
+    window.setTimeout(() => setState({ balloon: null }), 300);
+  }, []);
+  /* the balloon dismisses itself after its dwell time, fading, never popping */
+  useEffect(() => {
+    if (!b || closing) return;
+    const t = window.setTimeout(dismiss, 9000);
+    return () => window.clearTimeout(t);
+  }, [b, id, closing, dismiss]);
+  useEffect(() => {
+    if (gone) return;
+    const t = window.setTimeout(() => setGone(true), 30000);
+    return () => window.clearTimeout(t);
+  }, [gone, id]);
+  if (!b || gone) return null;
+  const pos = s.taskbar.pos;
   return (
-    <div className="balloon" style={flyStyle(s.taskbar.pos, tbThick(s))} onClick={() => setState({ balloon: null })}>
-      <div className="balloon-h"><Icon name={b.icon === "error" ? "error" : b.icon === "warn" ? "warn" : "info"} size={16} /><b>{b.title}</b><span>✕</span></div>
-      <div>{b.text}</div>
+    <div
+      className={`balloon ball-${pos}${closing ? " closing" : ""}`}
+      style={flyStyle(pos, tbThick(s))}
+      role="status"
+      onClick={dismiss}
+    >
+      <div className="balloon-h">
+        <Icon name={b.icon === "error" ? "error" : b.icon === "warn" ? "warn" : "info"} size={16} />
+        <b>{b.title}</b>
+        <span className="balloon-x" title="Close" onClick={(e) => { e.stopPropagation(); dismiss(); }}>✕</span>
+      </div>
+      <div className="balloon-body">{b.text}</div>
+      <i className="balloon-tail" aria-hidden />
     </div>
   );
 }

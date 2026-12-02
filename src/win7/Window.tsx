@@ -83,7 +83,7 @@ const WindowFrame = memo(function WindowFrame({ win, active, peek, wx, wy, ww, w
   const animationsEnabled = useStore((s) => s.settings.aero.animations);
   const aeroSnap = useStore((s) => s.settings.aeroSnap);
 
-  const geom = win.max ? { left: wx, top: wy, width: ww, height: wh } : { left: win.x, top: win.y, width: win.w, height: win.h };
+  const geom = { left: win.max ? wx : win.x, top: win.max ? wy : win.y, width: win.max ? ww : win.w, height: win.max ? wh : win.h, max: !!win.max };
 
   /**
    * Aero's maximize / snap / restore flight, done the way DWM does it: on the
@@ -121,13 +121,22 @@ const WindowFrame = memo(function WindowFrame({ win, active, peek, wx, wy, ww, w
     const dy = prevG.top - geom.top;
     const sx = prevG.width / Math.max(1, geom.width);
     const sy = prevG.height / Math.max(1, geom.height);
-    // transform-origin rides inside the keyframes rather than on the element,
-    // so the open animation keeps Aero's centre origin and nothing is left
-    // behind on the frame when the flight ends.
+    // Aero does not grow a frame from its centre: the edge that stays put is
+    // the one nearest the wall it is going to. Un-maximizing therefore peels
+    // off the top-right corner (where the Restore button is), snapping to a
+    // side anchors that side, and a vertical snap anchors the hem. Transform
+    // origin rides inside the keyframes rather than on the element, so the
+    // open animation keeps Aero's centre origin and the frame is never left
+    // with a mutated origin.
+    const goingMax = !prevG.max && !!geom.max;
+    const origin = prevG.max && !geom.max ? "top right"
+      : goingMax ? "top right"
+      : prevG.top === geom.top && prevG.height === geom.height ? (geom.left < prevG.left ? "top right" : "top left")
+      : "top left";
     const animation = el.animate(
       [
-        { transform: `translate(${dx}px, ${dy}px) scale(${sx}, ${sy})`, transformOrigin: "0 0" },
-        { transform: "none", transformOrigin: "0 0" },
+        { transform: `translate(${dx}px, ${dy}px) scale(${sx}, ${sy})`, transformOrigin: origin },
+        { transform: "none", transformOrigin: origin },
       ],
       { duration: 250, easing: "linear" }
     );
@@ -137,7 +146,7 @@ const WindowFrame = memo(function WindowFrame({ win, active, peek, wx, wy, ww, w
     };
     animation.onfinish = done;
     animation.oncancel = done;
-  }, [geom.left, geom.top, geom.width, geom.height, win.changing, win.min, fixed, animationsEnabled]);
+  }, [geom.left, geom.top, geom.width, geom.height, geom.max, win.changing, win.min, fixed, animationsEnabled]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // The snap overlay fades in and out (Windows 7 does not pop it).
   const prev = (side: "l" | "r" | "m" | null) => {
@@ -409,6 +418,42 @@ const WindowFrame = memo(function WindowFrame({ win, active, peek, wx, wy, ww, w
     };
   }, [win.min, win.max, win.snap, win.x, win.y, win.w, win.h, fixed, win.app, animationsEnabled, wx, wy, ww, wh]);
 
+  /**
+   * Close. DWM's close is not a scale-down of the whole frame: the window
+   * dissolves quickly (155 ms) while collapsing very slightly toward the
+   * caption button that was pressed, so the eye is led to where the click
+   * happened. Running it as a Web Animation on `transform` and `opacity` keeps
+   * it off the layout thread, and the backdrop-filter is already dropped by
+   * `.win.closing` for the duration.
+   */
+  const closeAnchor = useRef<HTMLElement | null>(null);
+  const closeFlight = useRef<Animation | null>(null);
+  useEffect(() => {
+    if (!win.closing) { closeFlight.current?.cancel(); closeFlight.current = null; return; }
+    const el = ref.current;
+    if (!el || !animationsEnabled) return;
+    /* the origin is the pressed caption button, in the frame's own coordinates:
+       the dissolve therefore converges on the click, not on the centre */
+    const r = el.getBoundingClientRect();
+    const b = closeAnchor.current?.getBoundingClientRect();
+    const ox = b ? Math.max(2, Math.min(98, ((b.left + b.width / 2 - r.left) / Math.max(1, r.width)) * 100)) : 50;
+    const oy = b ? Math.max(2, Math.min(98, ((b.top + b.height / 2 - r.top) / Math.max(1, r.height)) * 100)) : 12;
+    const origin = `${ox.toFixed(1)}% ${oy.toFixed(1)}%`;
+    const kf: Keyframe[] = [
+      { opacity: 1, transform: "scale(1)", transformOrigin: origin },
+      { opacity: 0, transform: "scale(.88)", transformOrigin: origin },
+    ];
+    const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    const anim = el.animate(reduced ? [{ opacity: 1 }, { opacity: 0 }] : kf, {
+      duration: 155,
+      easing: "cubic-bezier(.2,.7,.3,1)",
+      fill: "forwards",
+    });
+    closeFlight.current = anim;
+    return () => { anim.cancel(); if (closeFlight.current === anim) closeFlight.current = null; };
+  }, [win.closing, animationsEnabled]);
+  const setCloseAnchor = (btn: HTMLElement | null) => { closeAnchor.current = btn; };
+
   const cls = ["win", `app-${win.app}`, active ? "active" : "inactive", win.max ? "max" : "", win.min ? "min" : "", win.closing ? "closing" : "", win.changing ? "changing" : "", win.max || win.snap ? "snapped" : "", frameless ? "frameless" : "", fixed ? "fixed" : "", peek].filter(Boolean).join(" ");
 
   return (
@@ -436,7 +481,7 @@ const WindowFrame = memo(function WindowFrame({ win, active, peek, wx, wy, ww, w
                 )}
               </button>
             )}
-            <button className="cb cclose" title="Close" onClick={() => closeWin(win.id)}>
+            <button className="cb cclose" title="Close" onClick={(e) => { setCloseAnchor(e.currentTarget); closeWin(win.id); }}>
               <svg width="12" height="10" viewBox="0 0 12 10"><path className="g-o" d="M2.500 1.500l7 7M9.500 1.500l-7 7" strokeWidth="4" strokeLinecap="round" /><path className="g-f" d="M2.500 1.500l7 7M9.500 1.500l-7 7" strokeWidth="2" strokeLinecap="round" /></svg>
             </button>
           </div>
