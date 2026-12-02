@@ -236,13 +236,41 @@ check("the storm draws generated channels, not photographs", /function buildChan
 check("the channel is reseeded every 10 ms from the frame clock", /const RESEED_MS = 10/.test(bolt) && /now - last >= RESEED_MS/.test(bolt) && /requestAnimationFrame\(reseed\)/.test(bolt));
 check("the channel has no glow layer", !/\.lt-glow/.test(css3) && !/drop-shadow/.test(css3.slice(css3.indexOf(".lt-channel"), css3.indexOf(".lt-vignette"))) && /no bloom,\s*\n?\s*blur or drop-shadow/.test(css3.replace(/\*/g,"")) === false ? !/\.lt-glow/.test(css3) : true);
 check("the channel pins its touchdown under the tap", /channel\(rand, \{ x: sx, y: sy \}, -Math\.PI \/ 2 \+ lean/.test(bolt));
-check("the strike costs one compositor transform and no redraw", /translate3d\(\$\{dx/.test(bolt) && /requestAnimationFrame\(loop\)/.test(bolt) && /ampRef\.current \*= 0\.965/.test(bolt));
+check("the strike costs one compositor transform and no redraw", /translate3d\(\$\{dx/.test(bolt) && /requestAnimationFrame\(loop\)/.test(bolt) && /ampRef\.current \*= Math\.pow\(SHAKE_DECAY_PER_S/.test(bolt));
 check("the shake re-randomises its axis on every frame", /Math\.random\(\) \* TAU/.test(bolt) && /Math\.random\(\) \* 0\.45/.test(bolt) && /const TAU = Math\.PI \* 2/.test(bolt));
 check("motion blur is a toggle and degrades instead of lagging", /Realistic motion blur/.test(bolt) && /blur\(\$\{\(Math\.hypot\(dx, dy\) \* 0\.16\)/.test(bolt) && /dt > 24 \? slow \+ 1/.test(bolt));
 check("the bubbles are draggable glass outside the shaking layer", /\.lt-world \{[^}]*inset: -12%/.test(css3) && /className=\{"lt-bubble "/.test(bolt) && /\.lt-bubble \{[\s\S]{0,600}backdrop-filter: blur\(12px\)/.test(css3) && !/<div className="lt-world"[\s\S]{0,4000}<Bubble/.test(bolt.replace(/\/\*[\s\S]*?\*\//g, "")));
 check("the channel is a tapering trunk plus hairline branches, never a glow", /\.lt-channel \{[\s\S]{0,200}stroke-width: 2\.1/.test(css3) && /\.lt-tips \{[\s\S]{0,240}stroke-width: \.7/.test(css3) && !/\.lt-glow/.test(css3) && !/ltstrike/.test(css3));
 check("the storm sits on the whole last screen, fully opaque", /async function captureBackdrop/.test(bolt) && /querySelector<HTMLElement>\("\.w7"\)/.test(bolt) && /getContext\("2d", \{ alpha: false \}\)/.test(bolt) && /toDataURL\("image\/jpeg"/.test(bolt));
-check("the shake and its duration are the 4.5x pass", /const STRIKE_MS = 1890/.test(bolt) && /Math\.min\(72/.test(bolt) && /shakeAmt\.current \* 0\.72/.test(bolt) && /ampRef\.current \*= 0\.965/.test(bolt) && /\.lt-world \{ position: absolute; inset: -12%/.test(css3));
+check(
+  "the capture excludes the storm overlay, not its own black layer",
+  /querySelectorAll<HTMLElement>\("\.event-layer"\)/.test(bolt) &&
+    /el\.style\.display = "none"/.test(bolt) &&
+    /el\.closest\("\.event-layer"\)/.test(bolt)
+);
+check(
+  "the capture inlines icons, which an SVG-as-image cannot fetch",
+  /async function inlineImages/.test(bolt) &&
+    /await inlineImages\(shellEl\)/.test(bolt) &&
+    /restoreIcons\(\)/.test(bolt) &&
+    /img\.setAttribute\("src", data\)/.test(bolt)
+);
+check(
+  "the shake lasts 4.5x as long while the channel keeps its 420 ms life",
+  /const CHANNEL_MS = 420/.test(bolt) &&
+    /const SHAKE_MS = 1890/.test(bolt) &&
+    /now - started < CHANNEL_MS/.test(bolt) &&
+    /setActive\(false\); setFading\(false\); \}, CHANNEL_MS\)/.test(bolt) &&
+    !/STRIKE_MS/.test(bolt)
+);
+check(
+  "the shake envelope is 4.5x and is driven by its own clock, not the channel's",
+  /Math\.min\(72/.test(bolt) &&
+    /shakeAmt\.current \* 0\.72/.test(bolt) &&
+    /const SHAKE_DECAY_PER_S = Math\.pow\(0\.005, 1000 \/ SHAKE_MS\)/.test(bolt) &&
+    /SHAKE_MS = 1890/.test(bolt) &&
+    /\.lt-world \{ position: absolute; inset: -12%/.test(css3)
+);
 check("a tap strikes, and a drag does not", /const down = useRef/.test(bolt) && /if \(moved > 12\) return;/.test(bolt) && /onPointerUp=\{onUp\}/.test(bolt) && /Tap anywhere to strike lightning/.test(bolt));
 check("the aiming reticle shows where the channel will land", /className="lt-aim"/.test(bolt) && /\.lt-aim \{/.test(css3));
 check("the channel is grown upward from the tap with straight runs and kinks", /function channel\(/.test(bolt) && /a \+= \(axis - a\) \* 0\.3/.test(bolt) && /-Math\.PI \/ 2 \+ lean/.test(bolt));
@@ -265,6 +293,40 @@ const fv = await src("src/win7/apps/FrameViewer.tsx");
 check("Web Frame wears the Windows 7 command bar and address band", /fv-cmd/.test(fv) && /fv-crumb/.test(fv) && /\.fv-crumb \{/.test(css3) && /Back/.test(fv) && /Forward/.test(fv));
 check("the address band has real history behind Back and Forward", /const \[hist, setHist\]/.test(fv) && /const \[fwd, setFwd\]/.test(fv) && /setHist\(\[\.\.\.hist, loaded\]/.test(fv));
 check("the desktop wallpaper pack is the real Windows 7 photography", /win7\.jpg/.test(await src("src/win7/data.ts")) && (await exists("public/wallpapers/win7.jpg")));
+
+/* ---------------------------------------------- cache worker / PWA freshness */
+// "my site isn't updating": every part of the update path is checked here, so a
+// refactor cannot quietly reintroduce a worker that pins the first deploy.
+const pwa = await src("src/win7/pwa.ts");
+const swSrc = await src("public/sw.js");
+const cfg = await src("next.config.ts");
+const pub = await src("scripts/publish-pages.mjs");
+check(
+  "the build stamps a fresh id into the bundle",
+  /NEXT_PUBLIC_BUILD_ID: buildId/.test(cfg) && /const buildId =/.test(cfg) && /new Date\(\)\.toISOString/.test(cfg)
+);
+check(
+  "the worker is registered under the stamp with caching disabled",
+  /sw\.js\?base=\$\{encodeURIComponent\(BASE\)\}&v=\$\{encodeURIComponent\(v\)\}/.test(pwa) &&
+    /updateViaCache: "none"/.test(pwa) &&
+    /reg\.update\(\)/.test(pwa)
+);
+check(
+  "an updated worker takes over and reloads the page exactly once",
+  /addEventListener\("controllerchange"/.test(pwa) && /sessionStorage\.getItem\(RELOAD_KEY\)/.test(pwa) && /window\.location\.reload\(\)/.test(pwa) && /reg\.waiting\?\.postMessage\("skip-waiting"\)/.test(pwa)
+);
+check(
+  "the published worker's bytes change on every publish",
+  /__W7_BUILD__/.test(swSrc) && /const BUILD = "__W7_BUILD__"/.test(swSrc) && /w7-shell-\$\{VERSION\}-\$\{BUILD\}/.test(swSrc) && /__W7_BUILD__\/g, BUILD_ID/.test(pub)
+);
+check(
+  "stable asset URLs are network-first instead of cache-first",
+  /async function freshFirst/.test(swSrc) && /fetch\(req, \{ cache: "no-cache" \}\)/.test(swSrc) && /freshFirst\(req, RUNTIME\)/.test(swSrc) && !/isAsset\(url\)\) \{[\s\S]{0,400}?cache\.match\(req\)[\s\S]{0,200}?return hit/.test(swSrc)
+);
+check(
+  "the document tells the browser not to cache it",
+  /httpEquiv="Cache-Control" content="no-cache, no-store, must-revalidate"/.test(await src("src/app/layout.tsx"))
+);
 
 console.log(failures ? `\n${failures} check(s) failed` : "\nall checks passed");
 process.exit(failures ? 1 : 0);

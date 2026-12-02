@@ -47,6 +47,16 @@ export const viewport: Viewport = {
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
     <html lang="en">
+      <head>
+        {/* GitHub Pages serves `main` verbatim and offers no way to set response
+            headers, so the document itself has to say "do not cache me" — a
+            long-lived HTML entry is what makes a deploy look like it never
+            happened, no matter what the service worker does. `no-cache` still
+            allows a conditional request, so the 304s keep working. */}
+        <meta httpEquiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
+        <meta httpEquiv="Pragma" content="no-cache" />
+        <meta httpEquiv="Expires" content="0" />
+      </head>
       <body>{children}</body>
     </html>
   );

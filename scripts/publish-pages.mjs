@@ -18,7 +18,7 @@
  *    linger in the branch forever.
  *  - `.nojekyll` is written so GitHub serves the files verbatim.
  */
-import { cp, mkdir, readdir, rm, writeFile, access } from "node:fs/promises";
+import { cp, mkdir, readdir, readFile, rm, writeFile, access } from "node:fs/promises";
 import path from "node:path";
 
 const root = path.resolve(import.meta.dirname, "..");
@@ -110,6 +110,30 @@ for (const entry of entries) {
   });
   if (entry.isDirectory()) pruned += await prune(path.join(root, entry.name), path.join(out, entry.name), entry.name);
   copied += 1;
+}
+
+/**
+ * Stamp the published service worker with this build.
+ *
+ * The registration URL already carries `?v=<build id>`, but the *file* has to
+ * differ too: GitHub Pages serves `sw.js` with a long-lived cache header, so a
+ * byte-identical script is a script the browser may never re-fetch — and then
+ * the worker that is running is the one from the first deploy, still holding
+ * the first deploy's cache names. Writing the stamp into the script means every
+ * publish changes its bytes, and a changed worker script always updates.
+ */
+const BUILD_ID = process.env.NEXT_PUBLIC_BUILD_ID || new Date().toISOString().replace(/[-:TZ.]/g, "").slice(0, 14);
+const publishedSw = path.join(root, "sw.js");
+const swText = await readFile(publishedSw, "utf8").catch(() => null);
+if (swText) {
+  if (!swText.includes("__W7_BUILD__")) {
+    console.warn("sw.js has no __W7_BUILD__ stamp — the published worker will not be versioned.");
+  }
+  await writeFile(
+    publishedSw,
+    `/* build ${BUILD_ID} — published ${new Date().toISOString()} */\n` +
+      swText.replace(/__W7_BUILD__/g, BUILD_ID)
+  );
 }
 
 await writeFile(path.join(root, ".nojekyll"), "");

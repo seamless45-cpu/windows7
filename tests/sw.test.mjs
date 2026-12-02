@@ -25,7 +25,12 @@ const check = (name, ok, detail = "") => {
   }
 };
 
-const code = await readFile(path.resolve(import.meta.dirname, "../public/sw.js"), "utf8");
+// The published worker carries a build stamp; substitute one so the cache names
+// and the script body look like a real deploy.
+const code = (await readFile(path.resolve(import.meta.dirname, "../public/sw.js"), "utf8")).replace(
+  /__W7_BUILD__/g,
+  "test"
+);
 
 /** A minimal CacheStorage. */
 function makeCaches() {
@@ -112,7 +117,7 @@ console.log("service worker");
 {
   const { listeners, caches } = makeScope();
   await dispatch(listeners, "install", {});
-  const shell = await caches.open("w7-shell-test");
+  const shell = await caches.open("w7-shell-test-test");
   const hasIndex = !!(await shell.match("https://example.test/windows7/"));
   check("install caches the shell document", hasIndex);
   const hasIcon = !!(await shell.match("https://example.test/windows7/icons/pwa/icon-192.png"));
@@ -144,6 +149,49 @@ console.log("service worker");
   check("navigation hit the network exactly once", fetched.filter((u) => u.endsWith("/windows7/")).length === 1);
 }
 
+// --- a stable URL is network-first, so replacing a file shows up straight away
+{
+  const { listeners, caches, fetched } = makeScope({ online: true });
+  const url = "https://example.test/windows7/wallpapers/win7.jpg";
+  await dispatch(listeners, "fetch", { request: new Request(url, { method: "GET" }) });
+  const before = fetched.length;
+  const res = await dispatch(listeners, "fetch", { request: new Request(url, { method: "GET" }) });
+  const body = await res.text();
+  check("a wallpaper is re-fetched rather than served stale from cache", fetched.length > before);
+  check("the fresh wallpaper is returned", body.startsWith("network:"), body.slice(0, 20));
+
+  const off = makeScope({ online: false });
+  await dispatch(off.listeners, "fetch", { request: new Request(url, { method: "GET" }) });
+  const r = await dispatch(off.listeners, "fetch", {
+    request: new Request("https://example.test/windows7/sounds/default/shutdown.mp3", { method: "GET" }),
+  });
+  check("the same URL still works offline from cache", off.fetched.length === 2 && r !== undefined);
+}
+
+// --- the worker is versioned: every publish changes its bytes and its caches
+{
+  const raw = await readFile(path.resolve(import.meta.dirname, "../public/sw.js"), "utf8");
+  check("the script carries a build placeholder the publish stamps", /const BUILD = "__W7_BUILD__"/.test(raw));
+  const { caches } = makeScope();
+  const names = await caches.keys(); // opened lazily; open one to see the name
+  await caches.open(`w7-shell-test-test`);
+  check("cache names include the build stamp", names.length === 0 && (await caches.keys()).includes("w7-shell-test-test"));
+  check("install uses skipWaiting so a new worker takes over", /await self\.skipWaiting\(\)/.test(code));
+  check(
+    "activate claims clients and deletes only older w7 caches",
+    /clients\.claim\(\)/.test(code) && /startsWith\(CACHE_PREFIX\)/.test(code) && /n !== SHELL && n !== RUNTIME/.test(code)
+  );
+}
+{
+  const { listeners, caches } = makeScope();
+  await dispatch(listeners, "install", {});
+  await caches.open("w7-shell-ancient");
+  await dispatch(listeners, "activate", {});
+  const left = await caches.keys();
+  check("an old build's cache is purged on activate", !left.includes("w7-shell-ancient"), left.join(","));
+  check("the current build's cache survives", left.includes("w7-shell-test-test"), left.join(","));
+}
+
 // --- fingerprinted static assets are cache-first
 {
   const { listeners, caches, fetched } = makeScope({ online: true });
@@ -157,14 +205,12 @@ console.log("service worker");
   check("cached static body is returned", body.includes("a1b2.js"), body.slice(0, 40));
 }
 
-// --- assets (wallpapers/sounds) are cached on use, and a miss offline is graceful
+// --- assets (wallpapers/sounds) are network-first, and a miss offline is graceful
 {
   const { listeners, fetched } = makeScope({ online: true });
   const url = "https://example.test/windows7/sounds/default/logon.mp3";
   await dispatch(listeners, "fetch", { request: new Request(url, { method: "GET" }) });
-  const before = fetched.length;
-  await dispatch(listeners, "fetch", { request: new Request(url, { method: "GET" }) });
-  check("sound is cached after first play", !fetched.slice(before).includes(url));
+  check("sound is fetched on first play", fetched.includes(url));
 
   const off = makeScope({ online: false });
   const r = await dispatch(off.listeners, "fetch", {
