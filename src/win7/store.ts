@@ -1479,6 +1479,19 @@ export function jobComplete(title: string, text: string) {
   notify({ title, text, icon: "info" });
 }
 
+/**
+ * Place a simulated call to a contact.
+ *
+ * Windows raises **Ringin** when a call starts and **Ringout** when it ends, and
+ * those two are the reason the Media folder carries `ringin.wav`/`ringout.wav` at
+ * all. The call is a balloon tip with a hang-up, not a phone stack.
+ */
+export function dial(name: string) {
+  playSys("ringin");
+  notify({ title: `Calling ${name}`, text: "Click the balloon to hang up.", icon: "info" });
+  setTimeout(() => playSys("ringout"), 4200);
+}
+
 /** The "New Mail Notification" event, raised when a message arrives. */
 export function newMail(from: string, subject: string) {
   playSys("mailbeep");

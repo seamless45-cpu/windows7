@@ -359,7 +359,7 @@ body.col-resize { cursor: col-resize; }
 .g-stat b { font-weight: 700; }
 
 /* ---- jump lists ---- */
-.jumplist { position: absolute; z-index: 26000; min-width: 244px; max-width: 340px; padding: 4px; border-radius: 6px; background: #f2f6fb; border: 1px solid #7f8ea3; box-shadow: 0 8px 24px rgba(0,0,0,.42), inset 0 0 0 1px #fff; color: #17324f; font-size: 12px; }
+.jumplist { animation: none; position: absolute; z-index: 26000; min-width: 244px; max-width: 340px; padding: 4px; border-radius: 6px; background: #f2f6fb; border: 1px solid #7f8ea3; box-shadow: 0 8px 24px rgba(0,0,0,.42), inset 0 0 0 1px #fff; color: #17324f; font-size: 12px; }
 .jumplist .jl-head { display: flex; align-items: center; gap: 6px; padding: 4px 6px 6px; border-bottom: 1px solid #d7e0eb; margin-bottom: 4px; }
 /* Jump lists are Aero glass panels: a pale blue-white wash over the desktop,
    a section label in the shell's grey, and the hot row lit with the same
@@ -2492,7 +2492,12 @@ body.col-resize { cursor: col-resize; }
 /* The storm layer. This is the ONLY element that shakes, and it is promoted to
    its own compositor layer with translate3d + will-change, so a strike costs one
    transform per frame — no layout, no repaint of anything inside it. */
-.lt-world { position: absolute; inset: -6%; will-change: transform; transform: translate3d(0,0,0); backface-visibility: hidden; contain: paint; }
+/* the world is inset by 12% on every side so a 4.5× shake (±72 px) can never
+   expose an edge of the captured screen */
+.lt-world { position: absolute; inset: -12%; will-change: transform; transform: translate3d(0,0,0); backface-visibility: hidden; contain: paint; }
+/* the channel dims out at the end of a strike rather than blinking off */
+.lt-world .lt-channel-wrap { transition: opacity .34s linear; }
+.lt-world.fading .lt-channel-wrap { opacity: 0; }
 /* The last screen, captured as the event opened. It is dimmed and slightly
    desaturated so the channel still reads against a white window, and vignetted
    so the eye goes to the middle of the storm. */
@@ -2500,11 +2505,13 @@ body.col-resize { cursor: col-resize; }
   position: absolute; inset: 0;
   background-color: #05070f;
   background-size: cover; background-position: center;
-  filter: brightness(.62) saturate(.9) contrast(1.05);
+  /* the captured screen is shown as it was: at most a shade darker so a white
+     window does not blow out the channel, and no transparency at all */
+  filter: brightness(.88) contrast(1.02);
 }
 .lt-sky::before {
   content: ""; position: absolute; inset: 0;
-  background: linear-gradient(180deg, rgba(4,8,18,.55) 0%, rgba(4,8,18,.3) 38%, rgba(4,8,18,.42) 100%);
+  background: linear-gradient(180deg, rgba(4,8,18,.34) 0%, rgba(4,8,18,.1) 40%, rgba(4,8,18,.28) 100%);
 }
 /* the exposure: the whole captured screen lifts for a moment as the channel
    lands, which is how a real strike lights a room */
@@ -2521,7 +2528,7 @@ body.col-resize { cursor: col-resize; }
 .lt-channel { fill: none; stroke: #e6eeff; stroke-width: 2.1; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; shape-rendering: geometricPrecision; }
 .lt-core { fill: none; stroke: #fff; stroke-width: .8; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; shape-rendering: geometricPrecision; }
 .lt-tips { fill: none; stroke: #cfdcf5; stroke-width: .7; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; shape-rendering: geometricPrecision; opacity: .82; }
-.lt-vignette { position: absolute; inset: 0; pointer-events: none; background: radial-gradient(ellipse 82% 72% at 50% 45%, transparent 36%, rgba(0,0,0,.55) 100%); }
+.lt-vignette { position: absolute; inset: 0; pointer-events: none; background: radial-gradient(ellipse 86% 76% at 50% 45%, transparent 48%, rgba(0,0,0,.38) 100%); }
 /* the aiming reticle: a thin ring with four ticks, so the user knows the channel
    lands where the pointer is before they commit */
 .lt-aim {

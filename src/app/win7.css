@@ -199,7 +199,10 @@
 .theme-hc .taskbar { background: #000 !important; border: 1px solid #fff; }
 
 /* ---------- taskbar ---------- */
-.taskbar { position: absolute; z-index: 10000; display: flex; align-items: stretch; color: #fff; transition: transform .2s cubic-bezier(.2,.7,.3,1); background: linear-gradient(rgba(var(--gc), calc(var(--ga) * .3)), rgba(var(--gc), calc(var(--ga) * .3))), linear-gradient(180deg, rgba(200,222,250,.5) 0, rgba(90,128,184,.42) 22%, rgba(22,46,92,.62) 52%, rgba(12,30,70,.78) 100%); box-shadow: inset 0 1px 0 rgba(255,255,255,.55), inset 0 0 0 1px rgba(0,0,0,.35); }
+/* The taskbar has no animations of its own. Auto-hide still needs to move it,
+   but it does so instantly, and hover/press states are drawn immediately: the
+   only animation left anywhere on the bar is the balloon tip. */
+.taskbar { position: absolute; z-index: 10000; display: flex; align-items: stretch; color: #fff; transition: none; background: linear-gradient(rgba(var(--gc), calc(var(--ga) * .3)), rgba(var(--gc), calc(var(--ga) * .3))), linear-gradient(180deg, rgba(200,222,250,.5) 0, rgba(90,128,184,.42) 22%, rgba(22,46,92,.62) 52%, rgba(12,30,70,.78) 100%); box-shadow: inset 0 1px 0 rgba(255,255,255,.55), inset 0 0 0 1px rgba(0,0,0,.35); }
 .glass .taskbar { backdrop-filter: blur(10px) saturate(1.3); -webkit-backdrop-filter: blur(10px) saturate(1.3); will-change: transform; }
 .noglass .taskbar { background: linear-gradient(#4b78b4, #223f6b); }
 .theme-classic .taskbar { background: #d4d0c8; color: #000; box-shadow: inset 0 2px 0 #fff, inset 0 1px 0 #d4d0c8; }
@@ -215,7 +218,7 @@
 .tb-left .orb, .tb-right .orb { width: auto; height: 50px; }
 /* The Start button is the real Windows 7 orb artwork; the glow is CSS so the
    button still lights up on hover and while the Start menu is open. */
-.orb-img { position: absolute; left: 0; top: -10px; display: block; transition: filter .16s ease-out; filter: drop-shadow(0 1px 3px rgba(0,0,0,.65)); }
+.orb-img { position: absolute; left: 0; top: -10px; display: block; transition: none; filter: drop-shadow(0 1px 3px rgba(0,0,0,.65)); }
 .orb-img img { display: block; width: 100%; height: 100%; }
 .small .orb-img { top: -8px; left: 6px; }
 .tb-top .orb-img { top: -6px; }
@@ -230,7 +233,7 @@
    button is exactly that, and only a labelled (never-combined) button stretches.
    The Aero art is: a 1 px darker rim, a top-inside light line, and a vertical
    white-to-transparent sheen over the glass, brighter when hovered or active. */
-.tb-btn { position: relative; min-width: 56px; height: 100%; margin: 0 1px; display: flex; align-items: center; justify-content: center; border: 1px solid transparent; border-radius: 3px; flex: none; transition: background-color .18s ease, border-color .18s ease, box-shadow .18s ease, filter .18s ease; }
+.tb-btn { position: relative; min-width: 56px; height: 100%; margin: 0 1px; display: flex; align-items: center; justify-content: center; border: 1px solid transparent; border-radius: 3px; flex: none; transition: none; }
 .small .tb-btn { min-width: 40px; }
 .tb-left .tb-btn, .tb-right .tb-btn { min-width: 0; width: calc(100% - 4px); height: 42px; margin: 1px 0; }
 .small .tb-left .tb-btn, .small .tb-right .tb-btn { height: 32px; }
@@ -269,15 +272,8 @@
   border-color: rgba(255,255,255,.35);
 }
 .tb-btn.kb { outline: 1px dotted #fff; outline-offset: -3px; }
-/* A button whose window is flying back in lights on the same 250 ms linear
-   curve DWM uses for the restore flight, so the motion reads as one gesture
-   from the taskbar to the frame. Transform/background only. */
-.tb-btn.rising { animation: tbrise 250ms linear both; }
-@keyframes tbrise {
-  0%   { background: linear-gradient(rgba(20,45,85,.55), rgba(40,80,140,.42)); }
-  45%  { background: linear-gradient(rgba(255,255,255,.66), rgba(210,235,255,.42)); }
-  100% { background: linear-gradient(rgba(255,255,255,.56), rgba(200,230,255,.32)); }
-}
+/* The taskbar button does not animate when a window comes back: the only
+   animation left on the taskbar is the balloon tip. */
 .tb-prog { position: absolute; left: 4px; right: 4px; bottom: 3px; height: 5px; background: rgba(0,0,0,.5); border: 1px solid rgba(255,255,255,.5); border-radius: 2px; overflow: hidden; }
 
 .tb-prog div { height: 100%; background: linear-gradient(#9cf08c, #2fb52f); }
@@ -299,13 +295,12 @@
 .tb-show { width: 12px; flex: none; margin-left: 1px; border-left: 1px solid rgba(0,0,0,.3); box-shadow: inset 1px 0 0 rgba(255,255,255,.5); background: linear-gradient(90deg, rgba(255,255,255,.14), rgba(255,255,255,.34)); }
 .tb-show:hover { background: linear-gradient(90deg, rgba(200,230,255,.5), rgba(255,255,255,.75)); box-shadow: inset 0 0 6px rgba(255,255,255,.8); }
 .tb-left .tb-show, .tb-right .tb-show { width: auto; height: 12px; margin: 2px 0 0; border-left: none; border-top: 1px solid rgba(255,255,255,.6); }
-.thumbs { position: absolute; z-index: 10001; display: flex; gap: 4px; padding: 6px; border-radius: 6px; background: rgba(var(--gc), .55); box-shadow: 0 0 0 1px rgba(0,0,0,.55), inset 0 0 0 1px rgba(255,255,255,.5), 0 6px 20px rgba(0,0,0,.5); animation: thumbin .15s ease-out both; transform-origin: bottom center; }
+.thumbs { position: absolute; z-index: 10001; display: flex; gap: 4px; padding: 6px; border-radius: 6px; background: rgba(var(--gc), .55); box-shadow: 0 0 0 1px rgba(0,0,0,.55), inset 0 0 0 1px rgba(255,255,255,.5), 0 6px 20px rgba(0,0,0,.5); animation: none; }
 /* Aero thumbnails fade in and the strip grows in height; the tiles do not
    slide or stagger. */
 @keyframes thumbin { from { opacity: 0; } to { opacity: 1; } }
 .glass .thumbs { backdrop-filter: blur(10px); will-change: transform, opacity; }
-/* Reduce blur during thumbnail fly-in animation to avoid per-frame re-blur cost. */
-.thumbs { animation: thumbin .15s ease-out both; }
+.thumbs { animation: none; }
 @keyframes thumbin {
   from { opacity: 0; backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }
   to { opacity: 1; }
@@ -326,7 +321,10 @@
 .thumb-host { position: relative; overflow: hidden; background: #fff; }
 
 /* flyouts */
-.flyout { position: absolute; z-index: 10002; color: #000; background: linear-gradient(#fbfcfe, #e9eff7); border: 1px solid #5f7391; border-radius: 3px; box-shadow: 0 0 0 4px rgba(var(--gc), .6), 0 0 0 5px rgba(0,0,0,.45), 0 8px 22px rgba(0,0,0,.5); animation: pop .2s cubic-bezier(.2,.7,.3,1) both; font-size: 12px; transform-origin: bottom right; }
+/* tray flyouts, jump lists and thumbnail strips belong to the taskbar, so they
+   open with no animation at all — the balloon tip is the only thing on the bar
+   that animates. */
+.flyout { position: absolute; z-index: 10002; color: #000; background: linear-gradient(#fbfcfe, #e9eff7); border: 1px solid #5f7391; border-radius: 3px; box-shadow: 0 0 0 4px rgba(var(--gc), .6), 0 0 0 5px rgba(0,0,0,.45), 0 8px 22px rgba(0,0,0,.5); animation: none; font-size: 12px; }
 .clock-fly { display: flex; width: 380px; }
 .cf-left { flex: 1; padding: 10px; background: #fff; }
 .cf-right { width: 160px; display: flex; align-items: center; justify-content: center; background: linear-gradient(#f1f5fb, #dfe8f4); border-left: 1px solid #d0d9e6; }
@@ -739,6 +737,8 @@ textarea.w7input { height: auto; padding: 3px; }
 .login-menu { position: absolute; right: 0; bottom: 30px; width: 130px; }
 .blue-msg { position: relative; display: flex; flex-direction: column; align-items: center; gap: 22px; font-size: 26px; font-weight: 300; text-shadow: 0 1px 4px #000; }
 .orb-spin { position: relative; width: 36px; height: 36px; }
+/* the boot orb's spinner is part of the boot screen, not the taskbar, so it
+   keeps its animation */
 .orb-spin i { position: absolute; left: 14px; top: 14px; width: 8px; height: 8px; border-radius: 50%; background: #fff; transform-origin: 4px 4px; animation: spinfade 1s linear infinite; opacity: .15; box-shadow: 0 0 6px #8cf; }
 @keyframes spinfade { 0% { opacity: 1; } 100% { opacity: .1; } }
 .boot { position: absolute; inset: 0; z-index: 100001; background: #000; display: flex; flex-direction: column; align-items: center; justify-content: center; color: #fff; gap: 10px; cursor: default; overflow: hidden; }
@@ -894,12 +894,11 @@ textarea.w7input { height: auto; padding: 3px; }
 
 /* Taskbar thumbnails fly out of the button: the strip grows from the bottom
    edge and the tiles stagger in. */
-.thumb { animation: thumbtile .15s ease-out both; }
+.thumb { animation: none; }
 @keyframes thumbtile { from { opacity: 0; } to { opacity: 1; } }
 
-/* Jump lists appear as a short fade plus a small upward slide, origin at the
-   taskbar button. */
-.jumplist { animation: jumpin .2s ease-out both; transform-origin: bottom center; }
+/* Jump lists open instantly, like every other taskbar surface. */
+.jumplist { animation: none; }
 @keyframes jumpin { from { opacity: 0; } to { opacity: 1; } }
 
 /* Dragging to the top/side of the screen shows the translucent snap overlay,
@@ -937,11 +936,10 @@ textarea.w7input { height: auto; padding: 3px; }
 /* A window closing fades and shrinks — DWM keeps it animating for ~300 ms. */
 .win.closing { will-change: opacity, transform; }
 
-/* tray flyouts (volume, network, clock, battery) open with a short pop that
-   grows out of the notification area. */
+/* the volume, network, clock and battery flyouts open instantly, with the rest
+   of the taskbar's surfaces */
 .flyout.clock-fly, .flyout.vol-fly, .flyout.net-fly, .flyout.bat-fly, .flyout.ovf-fly, .flyout.ac-fly {
-  animation: pop .14s ease-out both;
-  transform-origin: bottom right;
+  animation: none;
 }
 
 /* ===================== custom photo/video desktop backgrounds ============ */

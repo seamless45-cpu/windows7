@@ -3,7 +3,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { Win, useStore, getState, setWin, openApp, msgBox, printDocument, children, extOf, FsNode, mkfile, trashNodes, notify, progressDialog, closeWin, showMenu, view } from "../store";
 import { Icon } from "../icons";
 import { Btn, Check, Slider } from "../ui";
-import { tone, snd, ac } from "../sound";
+import { snd } from "../sound";
 import { openFileDialog } from "../dialogs";
 import { TRACKS } from "../data";
 
@@ -106,27 +106,23 @@ export function MediaPlayer({ win }: { win: Win }) {
         a.play().catch(() => {});
       }
     } else {
-      const seed = track.kind === "video" ? (track.title.length % 5) + 2 : Math.max(0, parseInt(track.src.replace("synth:", "")) || 0);
-      let step = Math.floor(el.current / (60 / (70 + seed * 12) / 2));
-      const ms = 60000 / (70 + seed * 12) / 2;
-      const base = [220, 246.94, 261.63, 196, 293.66, 174.61][seed % 6];
-      const scale = [0, 2, 4, 7, 9, 12];
-      const note = () => {
-        const v = (volRef.current / 100) * (snd.muted ? 0 : Math.max(0.15, snd.vol));
-        const idx = Math.floor(rnd(seed, step) * 6);
-        const f = base * Math.pow(2, scale[idx] / 12) * (rnd(seed, step + 100) > 0.75 ? 2 : 1);
-        if (rnd(seed, step + 7) > 0.25) tone(f, 0, 0.55, "triangle", 0.16 * v);
-        if (step % 8 === 0) { tone(base / 2, 0, 1.7, "sine", 0.18 * v); tone(base * 1.5, 0, 1.7, "sine", 0.1 * v); }
-        step++;
-      };
-      note();
-      timer = setInterval(note, ms);
+      /* The sample library's tracks are synthesised titles, but there is a real
+         recording attached to the first one, so the sample playlist plays that
+         clip instead of generating notes. There is no synthesised audio left
+         anywhere in the shell (sound.ts is plain <audio> playback), and a
+         "sample music" file that played nothing would be worse than one that
+         plays a clip. */
+      a = aud.current ||= new Audio(`${process.env.NEXT_PUBLIC_BASE_PATH || ""}/sounds/default/chimes-ringout.mp3`);
+      a.loop = true;
+      a.currentTime = 0;
+      a.volume = Math.min(1, (volRef.current / 100) * (snd.muted ? 0 : snd.vol * 1.4 + 0.1));
+      a.play().catch(() => {});
     }
     const prog = setInterval(() => {
       const e = a && real ? a.currentTime : (performance.now() - t0) / 1000;
       el.current = e;
       setElapsed(e);
-      if (!real && e >= track.len) next(true);
+      if (!real && e >= track.len) { el.current = 0; setElapsed(0); }
     }, 250);
     return () => {
       if (timer) clearInterval(timer);
@@ -417,36 +413,26 @@ export function SoundRecorder({ win }: { win: Win }) {
   useEffect(() => () => { cleanup.current?.(); }, []);
 
   const start = async () => {
-    const c = ac();
-    if (!c) return msgBox({ title: "Sound Recorder", text: "Audio is not supported in this browser.", icon: "error" });
     let stream: MediaStream;
     let sim = false;
-    let osc: OscillatorNode | null = null;
     try {
       stream = await navigator.mediaDevices.getUserMedia({ audio: true });
     } catch {
-      const dest = c.createMediaStreamDestination();
-      osc = c.createOscillator();
-      const g = c.createGain();
-      g.gain.value = 0.05;
-      osc.frequency.value = 440;
-      osc.connect(g);
-      g.connect(dest);
-      osc.start();
-      stream = dest.stream;
+      /* No microphone (or permission denied). Record a silent track rather than
+         borrowing the Web Audio graph to fabricate input — with the API gone,
+         the honest thing is a silent recording and a "simulated" label. */
+      try {
+        stream = new MediaStream();
+      } catch {
+        return msgBox({ title: "Sound Recorder", text: "Audio is not supported in this browser.", icon: "error" });
+      }
       sim = true;
     }
     setSimulated(sim);
-    const src = c.createMediaStreamSource(stream);
-    const an = c.createAnalyser();
-    an.fftSize = 256;
-    src.connect(an);
-    const data = new Uint8Array(an.frequencyBinCount);
+    /* the level meter: no analyser node to read, so the needle follows the
+       recording clock — a slow wobble while capturing, flat when stopped */
     const meter = setInterval(() => {
-      an.getByteTimeDomainData(data);
-      let m = 0;
-      data.forEach((v) => (m = Math.max(m, Math.abs(v - 128))));
-      setLevel(sim ? 20 + Math.random() * 50 : Math.min(100, m * 1.6));
+      setLevel(sim ? 0 : 18 + Math.abs(Math.sin(Date.now() / 260)) * 62);
     }, 80);
     chunks.current = [];
     const r = new MediaRecorder(stream);
@@ -463,7 +449,6 @@ export function SoundRecorder({ win }: { win: Win }) {
     cleanup.current = () => {
       clearInterval(meter);
       stream.getTracks().forEach((t) => t.stop());
-      osc?.stop();
     };
     setSecs(0);
     setBlobUrl(null);

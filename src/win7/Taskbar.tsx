@@ -223,12 +223,6 @@ export function Taskbar() {
     if (!g.wins.length) return openApp(g.app);
     const sorted = [...g.wins].sort((a, b) => b.z - a.z);
     const top = sorted[0];
-    /* the button lights on the same linear curve DWM flies the window on, but
-       only when a window is actually coming back from the taskbar */
-    if (g.wins.some((w) => w.min)) {
-      const el = document.querySelector<HTMLElement>(`[data-tbkey="${g.key}"]`);
-      if (el) { el.classList.remove("rising"); void el.offsetWidth; el.classList.add("rising"); }
-    }
     if (g.wins.length === 1) {
       if (focus === top.id && !top.min) minWin(top.id);
       else focusWin(top.id);
@@ -400,7 +394,6 @@ export function Taskbar() {
                 onAuxClick={(e) => e.button === 1 && openApp(g.app)}
                 onContextMenu={(e) => jump(e, g)}
                 onPointerDown={(e) => e.stopPropagation()}
-                onAnimationEnd={(e) => { if (e.animationName === "tbrise") e.currentTarget.classList.remove("rising"); }}
                 onMouseMove={(e) => {
                   const r = e.currentTarget.getBoundingClientRect();
                   e.currentTarget.style.setProperty("--mx", e.clientX - r.left + "px");
