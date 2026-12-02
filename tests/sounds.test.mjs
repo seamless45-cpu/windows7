@@ -90,7 +90,7 @@ check("the importer reads the real Vista media folders", /Windows Vista/.test(im
 check("the importer converts WAV to MP3 rather than generating tones", /wavToMono/.test(importer) && /toMp3/.test(importer));
 check("no synthesiser script remains", !(await readdir(path.join(root, "scripts"))).includes("gen-vista-sounds.mjs"));
 check("a partial Vista set falls back to Vista Default, not Windows 7", /fallbackScheme/.test(soundTs) && /\? "Vista Default" : "Windows Default"/.test(soundTs));
-check("the fallback is actually used when a clip 404s", /const base = fallbackScheme\(scheme\)/.test(soundTs) && /load\(base, kind\)/.test(soundTs));
+check("the fallback is actually used when a clip is missing", /const baseFolder = folder\(fallbackScheme\(scheme\)\)/.test(soundTs) && /hasClip\(baseFolder, clip\)/.test(soundTs));
 check("Vista Default has its own recordings, not the Windows 7 folder", /scheme === "Windows Default" \? "default"/.test(soundTs) && !/\|\| scheme === "Vista Default"/.test(soundTs));
 const vd = await setOwnFiles("VistaDefault");
 check("Vista Default covers the program events", clips.filter((c) => vd.has(c)).length >= 30, `${clips.filter((c) => vd.has(c)).length} of ${clips.length}`);
@@ -135,8 +135,13 @@ check("Maximize shares the Restore clip", clipMap["maximize"] === "restore");
 /* ------------------------------------- the Sounds tab can reassign an event */
 check("an event's sound can be changed", /export function setSoundFor/.test(soundTs));
 check("(None) silences an event", /soundFor\(snd\.scheme, kind\) === null\) return;/.test(soundTs));
-check("silenced events are not downloaded either", /soundFor\(scheme, kind\) === null\) return;/.test(soundTs));
-check("assignments persist", /localStorage\.setItem\("win7\.soundmap"/.test(soundTs));
+check("silenced events are never played", /soundFor\(snd\.scheme, kind\) === null\) return;/.test(soundTs));
+check("no Web Audio API anywhere in the audio path", !/AudioContext/.test(soundTs) && !/createOscillator|createGain|AudioBuffer/.test(soundTs) && /new Audio\(url\)/.test(soundTs) && /cloneNode\(true\) as HTMLAudioElement/.test(soundTs));
+check("the Vista sets are levelled by element volume, not a gain node", /VistaDefault: 5\.3/.test(soundTs) && /el\.volume = Math\.max\(0, Math\.min\(1/.test(soundTs));
+check("every scheme folder's real clip list is known", /VistaPearl: \["balloon"/.test(soundTs) && /const SAME = "__same__"/.test(soundTs));
+const storeTs = await readFile(path.join(root, "src/win7/store.ts"), "utf8");
+check("Ringin and Ringout fire around a call", /playSys\("ringin"\)/.test(storeTs) && /playSys\("ringout"\)/.test(storeTs) && /export function dial/.test(storeTs));
+check("assignments persist", /localStorage\.setItem\(OVERRIDE_KEY/.test(soundTs) && /const OVERRIDE_KEY = "win7\.soundOverrides"/.test(soundTs));
 check("the Sounds drop-down lists clips", /SOUND_CLIPS/.test(soundTs) && /clipLabel/.test(soundTs));
 check("the Sounds tab offers (None)", /\(None\)/.test(joined) && /setSoundFor\(s\.soundScheme, ev/.test(joined));
 check("the scheme can be restored", /Restore this scheme/.test(joined));

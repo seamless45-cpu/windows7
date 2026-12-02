@@ -202,8 +202,14 @@ function toPath(paths: Seg[]): { body: string; core: string; tips: string } {
  */
 const RESEED_MS = 10;
 
-/** How long a strike's channel is on screen and re-forming. */
-const STRIKE_MS = 420;
+/**
+ * How long a strike is on screen.
+ *
+ * 420 ms is what a real channel lasts, but at that length it is a blink you can
+ * miss; this event wants the storm to sit on screen long enough to watch. ×4.5
+ * of the physical duration.
+ */
+const STRIKE_MS = 1890;
 
 const SETTINGS_KEY = "win7.lightning";
 const BACKDROP_KEY = "win7.lightning.backdrop";
@@ -231,12 +237,15 @@ async function captureBackdrop(): Promise<string | null> {
   try {
     const W = window.innerWidth;
     const H = window.innerHeight;
+    /* the canvas is opaque: `alpha: false` means every pixel written is fully
+       covered, and anything the passes below miss is still a solid colour rather
+       than the page showing through */
     const cv = document.createElement("canvas");
     cv.width = W;
     cv.height = H;
-    const g = cv.getContext("2d");
+    const g = cv.getContext("2d", { alpha: false });
     if (!g) return null;
-    g.fillStyle = "#000";
+    g.fillStyle = "#12243f";
     g.fillRect(0, 0, W, H);
 
     /* 1. the wallpaper, at the same cover geometry the desktop uses */
@@ -261,8 +270,18 @@ async function captureBackdrop(): Promise<string | null> {
       });
     }
 
-    /* 2. the shell's own furniture: rasterise the desktop + window layer + taskbar */
-    for (const sel of [".w7 .desktop", ".win-layer", ".taskbar"]) {
+    /* 2. the shell's own furniture — **the whole shell element**, so the capture
+       covers the entire screen (toolbars, menus, flyouts, the taskbar) instead of
+       three sampled regions with the page's alpha showing between them, then the
+       wallpaper drawn underneath as the last resort for anything it misses */
+    const shellEl = document.querySelector<HTMLElement>(".w7");
+    if (shellEl) {
+      try {
+        const shot = await rasterise(shellEl);
+        if (shot) g.drawImage(shot, 0, 0, W, H);
+      } catch { /* keep the wallpaper underneath */ }
+    }
+    for (const sel of [".w7 .start-menu", ".taskbar", ".flyout", ".ctx-host"]) {
       const el = document.querySelector<HTMLElement>(sel);
       if (!el) continue;
       try {
@@ -274,7 +293,8 @@ async function captureBackdrop(): Promise<string | null> {
       } catch { /* keep the wallpaper underneath */ }
     }
 
-    return cv.toDataURL("image/jpeg", 0.72);
+    /* JPEG has no alpha channel at all, so the result is always fully opaque */
+    return cv.toDataURL("image/jpeg", 0.86);
   } catch {
     return null;
   }
@@ -388,6 +408,7 @@ export function LightningTapTap({ win }: { win: Win }) {
   const seedRef = useRef(0);
   const rafRef = useRef(0);
   const [active, setActive] = useState(false);
+  const [fading, setFading] = useState(false);
 
   const strike = useCallback((sx: number, sy: number) => {
     const w = window.innerWidth;
@@ -424,8 +445,10 @@ export function LightningTapTap({ win }: { win: Win }) {
 
     window.setTimeout(() => setFlash((f) => Math.min(f, 0.35)), 90 * (flashLen / 100));
     window.setTimeout(() => setFlash(0), 420 * (flashLen / 100));
-    /* the strike ends itself */
-    window.setTimeout(() => setActive(false), STRIKE_MS);
+    /* the exposure curve: the flash is a spike, the channel keeps flickering,
+       then it dims out over the last ~400 ms instead of vanishing */
+    window.setTimeout(() => setFading(true), STRIKE_MS - 400);
+    window.setTimeout(() => { setActive(false); setFading(false); }, STRIKE_MS);
 
     strikes.current += 1;
     setCount(strikes.current);
@@ -447,7 +470,10 @@ export function LightningTapTap({ win }: { win: Win }) {
   useEffect(() => {
     const el = shakeRef.current;
     if (!el) return;
-    kickRef.current = () => { ampRef.current = Math.min(16, Math.max(ampRef.current, shakeAmt.current * 0.16)); };
+    /* the shake amplitude: the slider is a percentage of a 16 px base, and the
+       whole envelope is 4.5× the old one (max ~72 px, i.e. a genuine jolt rather
+       than a tremor) with a slower decay so it is felt for the strike's life */
+    kickRef.current = () => { ampRef.current = Math.min(72, Math.max(ampRef.current, shakeAmt.current * 0.72)); };
     let raf = 0;
     let last = 0;
     let slow = 0;
@@ -460,14 +486,14 @@ export function LightningTapTap({ win }: { win: Win }) {
       }
       last = t;
       const amp = ampRef.current;
-      if (amp > 0.12) {
+      if (amp > 0.5) {
         const a = Math.random() * TAU;
         const mag = amp * (0.55 + Math.random() * 0.45);
         const dx = Math.cos(a) * mag;
         const dy = Math.sin(a) * mag * 0.7;
         el.style.transform = `translate3d(${dx.toFixed(2)}px,${dy.toFixed(2)}px,0)`;
         if (blurRef.current) el.style.filter = `blur(${(Math.hypot(dx, dy) * 0.16).toFixed(2)}px)`;
-        ampRef.current *= 0.86;
+        ampRef.current *= 0.965;
       } else if (ampRef.current !== 0) {
         el.style.transform = "translate3d(0,0,0)";
         el.style.filter = "none";
@@ -523,7 +549,7 @@ export function LightningTapTap({ win }: { win: Win }) {
       {/* the storm. It is the only layer that shakes. There is no painted sky:
           the storm sits on whatever was on screen when it started (see
           captureBackdrop), dimmed just enough for the channel to read. */}
-      <div className={"lt-world" + (blur && !autoOff ? "" : " no-blur")} ref={shakeRef}>
+      <div className={"lt-world" + (blur && !autoOff ? "" : " no-blur") + (fading ? " fading" : "")} ref={shakeRef}>
         <div className="lt-sky" style={backdrop ? { backgroundImage: `url(${backdrop})` } : undefined} />
         <svg className="lt-channel-wrap" width="100%" height="100%" viewBox={`0 0 ${vp.w} ${vp.h}`} preserveAspectRatio="none" aria-hidden>
           {active && (

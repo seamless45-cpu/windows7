@@ -8,7 +8,7 @@
  *  - Windows Contacts (the address book that writes .contact files)
  */
 import { useMemo, useState } from "react";
-import { getState, mkfile, notify, msgBox, openApp, lsGet, lsSet, newMail } from "../store";
+import { getState, mkfile, notify, msgBox, openApp, lsGet, lsSet, newMail, dial } from "../store";
 import { Icon } from "../icons";
 import { Btn } from "../ui";
 
@@ -260,6 +260,10 @@ export function WindowsContacts() {
         {/* Windows Contacts raises the "New Mail Notification" program event
             when a message arrives; the mailbox here is simulated. */}
         <Btn onClick={() => cur && newMail(`${cur.first} ${cur.last}`, "Re: your last message")} disabled={!cur}>Check mail</Btn>
+        {/* Ringin / Ringout are the two program events Windows raises around a
+            call to a contact, and the reason they exist in the Media folder at
+            all. Dialling plays Ringin; hanging up plays Ringout. */}
+        <Btn onClick={() => cur && dial(`${cur.first} ${cur.last}`)} disabled={!cur}>Dial</Btn>
         <Btn onClick={() => cur && msgBox({ title: "Windows Contacts", text: `Delete ${cur.first} ${cur.last}?`, icon: "warn", buttons: ["Delete", "Cancel"], onResult: (b) => { if (b !== "Delete") return; const next = list.filter((c) => c.id !== cur.id); save(next); setSel(next[0]?.id || null); } })} disabled={!cur}>Delete</Btn>
         <Btn onClick={exportToDocs} disabled={!cur}>Export</Btn>
         <input className="w7input wc-search" placeholder="Search contacts" value={q} onChange={(e) => setQ(e.target.value)} />

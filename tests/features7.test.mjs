@@ -185,9 +185,8 @@ check("the BSOD names the failing module with its base address", /base at FFFFF8
 check("the stop screen uses Lucida Console on the 640 px canvas", /Lucida Console/.test(css) && /max-width: 640px/.test(css));
 // the crash sound: the audio device loops its last buffer, or the PC speaker beeps
 const snd = await src("src/win7/sound.ts");
-check("the crash sound loops the frozen audio buffer", /startBlueScreenStutter/.test(snd) && /src\.loop = true/.test(snd));
-check("the crash sound falls back to the stuck 900 Hz PC-speaker buzz", /beep\.frequency\.value = 900/.test(snd) && /gate\.frequency\.value = 48/.test(snd));
-check("the crash sound silences every other voice", /setTargetAtTime\(0\.0006/.test(snd));
+check("the crash sound loops a real clip, with no synthesiser", /export function startBlueScreenStutter/.test(snd) && /loop: true/.test(snd) && !/createOscillator|AudioContext/.test(snd));
+check("thunder is two real clips", /export function playThunder/.test(snd) && /ir_inter\.mp3/.test(snd) && /tada\.mp3/.test(snd));
 check("Control Panel and the Start menu list the simulator", /bsod: \{ title: "Blue Screen of Death Simulator"/.test(cp) && /app\("bsod", "Blue Screen of Death Simulator"\)/.test(menu));
 
 /* ----------------------------------------------------- hibernate (Win 7) */
@@ -237,12 +236,13 @@ check("the storm draws generated channels, not photographs", /function buildChan
 check("the channel is reseeded every 10 ms from the frame clock", /const RESEED_MS = 10/.test(bolt) && /now - last >= RESEED_MS/.test(bolt) && /requestAnimationFrame\(reseed\)/.test(bolt));
 check("the channel has no glow layer", !/\.lt-glow/.test(css3) && !/drop-shadow/.test(css3.slice(css3.indexOf(".lt-channel"), css3.indexOf(".lt-vignette"))) && /no bloom,\s*\n?\s*blur or drop-shadow/.test(css3.replace(/\*/g,"")) === false ? !/\.lt-glow/.test(css3) : true);
 check("the channel pins its touchdown under the tap", /channel\(rand, \{ x: sx, y: sy \}, -Math\.PI \/ 2 \+ lean/.test(bolt));
-check("the strike costs one compositor transform and no redraw", /translate3d\(\$\{dx/.test(bolt) && /requestAnimationFrame\(loop\)/.test(bolt) && /ampRef\.current \*= 0\.86/.test(bolt));
+check("the strike costs one compositor transform and no redraw", /translate3d\(\$\{dx/.test(bolt) && /requestAnimationFrame\(loop\)/.test(bolt) && /ampRef\.current \*= 0\.965/.test(bolt));
 check("the shake re-randomises its axis on every frame", /Math\.random\(\) \* TAU/.test(bolt) && /Math\.random\(\) \* 0\.45/.test(bolt) && /const TAU = Math\.PI \* 2/.test(bolt));
 check("motion blur is a toggle and degrades instead of lagging", /Realistic motion blur/.test(bolt) && /blur\(\$\{\(Math\.hypot\(dx, dy\) \* 0\.16\)/.test(bolt) && /dt > 24 \? slow \+ 1/.test(bolt));
-check("the bubbles are draggable glass outside the shaking layer", /\.lt-world \{[^}]*inset: -6%/.test(css3) && /className=\{"lt-bubble "/.test(bolt) && /\.lt-bubble \{[\s\S]{0,600}backdrop-filter: blur\(12px\)/.test(css3) && !/<div className="lt-world"[\s\S]{0,4000}<Bubble/.test(bolt.replace(/\/\*[\s\S]*?\*\//g, "")));
+check("the bubbles are draggable glass outside the shaking layer", /\.lt-world \{[^}]*inset: -12%/.test(css3) && /className=\{"lt-bubble "/.test(bolt) && /\.lt-bubble \{[\s\S]{0,600}backdrop-filter: blur\(12px\)/.test(css3) && !/<div className="lt-world"[\s\S]{0,4000}<Bubble/.test(bolt.replace(/\/\*[\s\S]*?\*\//g, "")));
 check("the channel is a tapering trunk plus hairline branches, never a glow", /\.lt-channel \{[\s\S]{0,200}stroke-width: 2\.1/.test(css3) && /\.lt-tips \{[\s\S]{0,240}stroke-width: \.7/.test(css3) && !/\.lt-glow/.test(css3) && !/ltstrike/.test(css3));
-check("the storm sits on the screen that was just in use", /async function captureBackdrop/.test(bolt) && /document\.querySelector<HTMLElement>\("\.wp-layer"\)/.test(bolt) && /rasterise\(el\)/.test(bolt) && !/\.lt-sky \{[^}]*linear-gradient/.test(css3.replace(/\/\*[\s\S]*?\*\//g, "")));
+check("the storm sits on the whole last screen, fully opaque", /async function captureBackdrop/.test(bolt) && /querySelector<HTMLElement>\("\.w7"\)/.test(bolt) && /getContext\("2d", \{ alpha: false \}\)/.test(bolt) && /toDataURL\("image\/jpeg"/.test(bolt));
+check("the shake and its duration are the 4.5x pass", /const STRIKE_MS = 1890/.test(bolt) && /Math\.min\(72/.test(bolt) && /shakeAmt\.current \* 0\.72/.test(bolt) && /ampRef\.current \*= 0\.965/.test(bolt) && /\.lt-world \{ position: absolute; inset: -12%/.test(css3));
 check("a tap strikes, and a drag does not", /const down = useRef/.test(bolt) && /if \(moved > 12\) return;/.test(bolt) && /onPointerUp=\{onUp\}/.test(bolt) && /Tap anywhere to strike lightning/.test(bolt));
 check("the aiming reticle shows where the channel will land", /className="lt-aim"/.test(bolt) && /\.lt-aim \{/.test(css3));
 check("the channel is grown upward from the tap with straight runs and kinks", /function channel\(/.test(bolt) && /a \+= \(axis - a\) \* 0\.3/.test(bolt) && /-Math\.PI \/ 2 \+ lean/.test(bolt));
@@ -255,13 +255,12 @@ const win = await src("src/win7/Window.tsx");
 const tb = await src("src/win7/Taskbar.tsx");
 check("maximize/restore anchors the Aero edge instead of the centre", /prevG\.max && !geom\.max \? "top right"/.test(win) && /transformOrigin: origin/.test(win));
 check("close dissolves toward the pressed caption button", /closeAnchor\.current\?\.getBoundingClientRect/.test(win) && /setCloseAnchor\(e\.currentTarget\)/.test(win) && /duration: 155/.test(win));
-check("the taskbar button rises as the window lands", /\.tb-btn\.rising/.test(css) || /\.tb-btn[^\n]*rising/.test(css));
+check("the taskbar has no animations except the balloon", /\.taskbar \{[^}]*transition: none/.test(css) && /\.tb-btn \{[^}]*transition: none/.test(css) && /\.flyout \{[^}]*animation: none/.test(css) && /\.jumplist \{ animation: none/.test(css.replace(/\n/g, " ")) && /\.thumbs \{[^}]*animation: none/.test(css.replace(/\n/g, " ")) && /\.balloon \{[^}]*animation: balloonin/.test(css));
 check("the balloon is a Win 7 speech bubble, not a yellow box", /\.balloon \{[\s\S]{0,400}border: 1px solid #8b8b8b/.test(css) && /\.balloon-tail/.test(css) && /className=\{`balloon ball-\$\{pos\}/.test(tb));
 check("the balloon rises 250 ms, dwells 9 s and fades out over 300 ms", /@keyframes balloonin \{ from \{ opacity: 0; transform: translateY\(8px\)/.test(css) && /dismiss, 9000\)/.test(tb) && /animation: balloonout \.3s/.test(css));
 check("a new balloon never inherits the last one's exit state", /if \(shownId !== id\) \{ setShownId\(id\); setClosing\(false\); setGone\(false\); \}/.test(tb));
 const sndsrc = await src("src/win7/sound.ts");
-check("only the imported Vista sets are equalised, at decode time", /function equalise\(/.test(sndsrc) && /const needsEqualise = \(scheme: string\) => scheme\.startsWith\("Vista "\)/.test(sndsrc) && /if \(needsEqualise\(scheme\)\) equalise\(buf\)/.test(sndsrc));
-check("the Vista equaliser targets -19 dBFS RMS and clamps the peak", /VISTA_EQ_TARGET_RMS = 0\.11/.test(sndsrc) && /VISTA_EQ_MAX_PEAK = 0\.98/.test(sndsrc) && /targetRms \/ rms, maxPeak \/ peak, 32/.test(sndsrc));
+check("only the imported Vista sets are levelled, by element volume", /const TRIM: Record<string, number> = \{ VistaDefault: 5\.3/.test(sndsrc) && /const trimOf = \(scheme: string\) => TRIM\[folder\(scheme\)\]/.test(sndsrc) && /snd\.vol \* trimOf\(scheme\)/.test(sndsrc));
 const fv = await src("src/win7/apps/FrameViewer.tsx");
 check("Web Frame wears the Windows 7 command bar and address band", /fv-cmd/.test(fv) && /fv-crumb/.test(fv) && /\.fv-crumb \{/.test(css3) && /Back/.test(fv) && /Forward/.test(fv));
 check("the address band has real history behind Back and Forward", /const \[hist, setHist\]/.test(fv) && /const \[fwd, setFwd\]/.test(fv) && /setHist\(\[\.\.\.hist, loaded\]/.test(fv));

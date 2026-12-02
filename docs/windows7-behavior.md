@@ -740,13 +740,15 @@ A full-screen **event**, not a window. Run it from the Start menu, the Run box
 closes its own launch window immediately and takes the desktop like a screen saver, above the
 taskbar (`z-index: 40000`, below the saver's 90000) and with no taskbar button.
 
-- **The storm sits on the last screen.** As the event opens, `captureBackdrop()` rebuilds what
-  was on screen into a canvas: the wallpaper is read off the live `.wp-layer` background image
-  and drawn with the same cover geometry, then the desktop, the window layer and the taskbar are
-  rasterised with a DOM-to-image pass (clone → inline computed styles → `foreignObject` → draw).
-  The result is stored (`win7.lightning.backdrop`) and shown under a dimming filter, so the bolt
-  lands on *your* screen instead of a painted sky. Cross-origin wallpapers taint the canvas, so
-  the wallpaper and each DOM pass are individually guarded; a previous capture is the fallback.
+- **The storm sits on the last screen, whole and opaque.** As the event opens, `captureBackdrop()`
+  rebuilds the screen into a canvas with `getContext("2d", { alpha: false })` — an opaque surface,
+  so nothing the passes miss can show the page through as transparency. It rasterises **the whole
+  `.w7` shell element** (every toolbar, menu, flyout and the taskbar at once) with a DOM-to-image
+  pass, then the start menu, taskbar, flyouts and context menu individually as a top-up, with the
+  live `.wp-layer` wallpaper underneath and a solid storm-navy fill under that. The result is saved
+  as a **JPEG**, which has no alpha channel at all, and stored (`win7.lightning.backdrop`) so a
+  re-open starts instantly. Every pass is individually guarded: a cross-origin wallpaper costs the
+  wallpaper, not the backdrop.
 - **The channel is generated, not photographed.** There is no image data in the storm at all
   (`public/lightning/` has been removed). `bolt()` builds each channel by **recursive midpoint
   displacement**: it starts from the straight chord between the cloud base and the touchdown,
@@ -774,12 +776,20 @@ taskbar (`z-index: 40000`, below the saver's 90000) and with no taskbar button.
   no blur, bloom or drop-shadow on the channel; the only light is a short white exposure flash
   (`.lt-flash.on`, 420 ms) and a one-shot sky brightening. The sky itself is layered CSS
   gradients (`radial-gradient` cloud decks over a vertical storm gradient), not a photograph.
+- **The strike is ×4.5 the physical duration and the shake ×4.5 the physical amplitude.**
+  `STRIKE_MS` is **1890 ms** (a real channel lasts ~420 ms, which is a blink you can miss), the
+  envelope starts at up to **72 px** and decays ×0.965 per frame instead of ×0.86, so the storm is
+  genuinely thrown around for the whole strike rather than for a quarter of a second. The world
+  layer is inset by 12 % so a 72 px shake can never expose an edge, and the channel dims out over
+  the last 340 ms instead of blinking off.
 - **The shake is 120 Hz by construction.** One `requestAnimationFrame` loop reads a target
   amplitude, picks a **random angle** every frame (`Math.random() * 2π`, random magnitude,
   vertical share damped to 0.7) and writes `translate3d` onto the storm layer. On a 120 Hz
   panel that is 120 retargets a second; on a 60 Hz panel it is one per frame — the shake can
   never run faster than the display, and it never accumulates a delta, so there is nothing to
   drift. The envelope decays by ×0.86 per frame.
+- **Sound is real clips, not synthesis.** `playThunder` fires the Windows `ir_inter` clip as the
+  crack and the `tada` clip slowed to 0.55× as the rolling rumble, delayed by distance.
 - **Motion blur is real, and free when off.** The same loop writes
   `filter: blur(‖(dx,dy)‖ × 0.16 px)` on the layer, so a violent frame smears more than a
   settling one. The bubble toggle sets `filter: none` outright. A frame-time guard drops the
@@ -830,3 +840,38 @@ chrome Windows 7 actually had (`FrameViewer.tsx`):
   query in a dimmer one, then the editable field, a Go arrow and Refresh. The address field
   keeps its Aero inset shadow and blue focus ring.
 - `hostOf()`/`URL` parse the loaded address for the crumb, so it follows every navigation.
+
+## No Web Audio API anywhere
+
+`sound.ts` was rebuilt around `HTMLAudioElement`. Every sound is the real MP3 from
+`public/sounds/<scheme>/`, played by cloning a warmed `preload="auto"` template element (one per
+URL, so a file is fetched once) — not by decoding into an `AudioBuffer` and routing it through a
+gain graph. What that changes:
+
+- **Volume is `el.volume`.** The mixer slider times the scheme's trim, clamped to 0–1. The Vista
+  sets keep their correction as a ×5.3 element trim (≈ +14.5 dB) instead of a gain node; measured
+  on the files, that puts them within a few dB of the Windows 7 set and nothing clips.
+- **Overlap is per-voice elements**, capped at six live voices, with the oldest dropped, so a
+  burst of menu clicks or balloon chimes cannot stack into a wall of noise. A single element
+  restarted mid-play would cut the previous sound off, which the shell does constantly.
+- **Missing clips fall through** to the scheme's base folder. The imported Vista sets ship fewer
+  files than the Windows 7 ones (Pearl has 26 of 43), so the real file list of every folder is in
+  `CLIPS` and every lookup checks it before building a URL — no 404s, and an event Windows does not
+  redefine plays the base scheme's clip, which is exactly what the OS does.
+- **Two features were rebuilt on real clips** because they depended on synthesis: the bug check now
+  loops `ir_end` at 0.62× (a stalled driver repeating its last buffer, which is the sound the old
+  code was synthesising by hand) and the keyboard click plays `navigation` quietly at 1.6×.
+  Thunder and the Media Player's sample music likewise use real clips.
+- **Sound Recorder and the level meter** no longer borrow the audio graph: recording uses
+  `MediaRecorder` on the microphone stream when the browser allows it, and the meter follows the
+  recording clock instead of an `AnalyserNode`.
+- **Ringin / Ringout finally fire.** The two program events Windows raises around a call had no
+  call site, so they could never be heard; Windows Contacts now has a **Dial** button
+  (`dial()` in `store.ts`) that plays Ringin and then Ringout.
+
+## Taskbar: animations removed except the balloon
+
+Every animation that belonged to the taskbar is gone — the bar's own slide/hover/press
+transitions, the button light-up when a window is restored, the thumbnail strip's fly-in, the jump
+list fade, and the tray flyouts' pop. They open and respond instantly. The **balloon tip** keeps its
+250 ms rise / 300 ms fade, because that is the only motion on the bar that carries meaning.
