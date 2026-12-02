@@ -234,7 +234,7 @@ the current value while dragging.
 | Jump list | 200 ms | 120 ms | 200 ms |
 | Thumbnail strip | 150 ms | 130 ms | 150 ms |
 | Alt+Tab | 200 ms | 140–160 ms | 200 ms |
-| Balloon tip | 200 ms in, 9 s on screen, 280 ms out | 200 ms in, 6 s, 280 ms out | as Windows |
+| Balloon tip | 250 ms in, 9 s on screen, 300 ms out | 200 ms in, 6 s, 280 ms out | **250 / 9000 / 300 ms**, opacity + translate only |
 | Snap preview | 200 ms | 120–130 ms | 200 ms |
 | Taskbar auto-hide | 200 ms | 200 ms | 200 ms |
 
@@ -678,3 +678,94 @@ a per-saver settings panel for every saver.
   (File / Edit / View / Tools / Help, all backed by `showMenu`), a header with its title and build
   string, and the multi-pane **status bar** (`Ctrl+ScrollLock` state · scheduled crash · current
   code and driver).
+
+## Animation rework 2: origins, dissolve and the taskbar rise
+
+Three things Windows 7 does that a plain scale cannot imitate, and one bug class that was
+removed while doing it:
+
+- **Maximize / restore / snap anchor to an edge, not the centre** (`Window.tsx`, the FLIP
+  flight). Un-maximizing peels the frame off the **top right** corner — that is where the
+  Restore button is, and DWM's motion reads as the frame dropping out from under it.
+  Maximizing anchors the same corner. A horizontal snap anchors the side the frame is not
+  going to (`top left` when it flies left); a vertical snap anchors `top left` so the hem
+  stays on the taskbar. Only `transform` and `transform-origin` change, both inside the
+  keyframes, so nothing is left on the element when the 250 ms flight ends.
+- **Close dissolves toward the button that was pressed.** The close flight is 155 ms of
+  `opacity 1 → 0` and `scale 1 → 0.88` whose `transform-origin` is the pressed caption
+  button, converted into the frame's own percentage coordinates. Clicking ✕ therefore
+  collapses the window into the ✕ rather than into its middle. It is a Web Animation on
+  compositor properties with `fill: forwards`, and `backdrop-filter` is already off for
+  `.win.closing`.
+- **A taskbar button rises as its window lands.** The minimize flight's endpoint is the
+  live app button; the button itself now lights on the same 250 ms linear curve once the
+  window reaches it (`animation-delay: .2s` in `win7.css`), so the eye follows the frame
+  into the taskbar instead of the button being lit before anything got there.
+
+**The bug that was fixed on the way:** `closeAnchor`/`setCloseAnchor` are declared with the
+other close-flight refs, *above* the render that calls them — the same "declared after the
+effect that assigns it" trap that the lightning loop had. Lint now fails on that class of
+mistake (`react-hooks/set-state-in-effect`, plus the "cannot access variable before it is
+declared" rule), and both instances were removed rather than silenced.
+
+## Balloon tips rework
+
+`.balloon` was a 280 px pale-yellow `#ffffe1` box with a 6 px radius — a tooltip pretending to
+be a balloon. Windows 7 balloons are **speech bubbles**: a white body, a 1 px `#8b8b8b`
+keyline, a 9 px radius, a soft drop shadow, and a rotated 12 px square tail aimed at the
+notification area (the side depends on the taskbar edge — `ball-{bottom,top,left,right}`).
+`Taskbar.tsx` draws it as `::before` inner mat plus the tail element, and:
+
+- fades **and rises 8 px** over 250 ms on the Aero bezier (opacity + transform only),
+- dwells **9 s**, then fades down over 300 ms — a timed balloon is dismissed by the same
+  code path as a click, so it never pops out of existence,
+- resets its exit state when a *new* balloon has a new id, during render rather than in an
+  effect (no cascading render),
+- dismisses on click anywhere on the bubble, or the ✕, or the keyboard focus target.
+
+## Window chrome: the Aero state audit
+
+The Aero visuals themselves were reviewed rather than redrawn: the active frame already
+carries the four-part DWM shadow (black 1 px outer keyline, bright inner rim, 38 px inner
+glass bloom, colour-tinted halo, long-throw drop shadow), the inactive frame drops to a
+third-opacity tint with a grey rim, the caption text keeps its white glow, and the caption
+buttons keep the asymmetric pearl bevel. What was missing was not paint but *motion
+origin*, which the section above adds. The glass `::before` sheen (112° reflection band plus
+the radial top bloom) is unchanged, because it was already the DWM structure.
+
+## Lightning Tap Tap (`lightning.exe`)
+
+A full-screen **event**, not a window. Run it from the Start menu, the Run box
+(`lightning`, `lightning.exe`, `tap`, `lightningtapap`) or Control Panel → Programs; it
+closes its own launch window immediately and takes the desktop like a screen saver, above the
+taskbar (`z-index: 40000`, below the saver's 90000) and with no taskbar button.
+
+- **The bolts are real photographs.** Six genuine long-exposure storm frames in
+  `public/lightning/` (a multi-strike field, an amber treeline bolt, a dark-sky portrait
+  channel, a night ocean strike with city lights, a purple ocean bolt, a forked strike over
+  water). Each entry in the `STRIKES` table records `fx`/`fy`, the point where its channel
+  touches down as a fraction of the frame; measured off the frames with a luminance scan
+  (>210/255), not guessed. A tap places that frame so the touchdown lands under the pointer,
+  radially masks its edges into the standing sky, and screen-blends it in.
+- **The strike is an exposure, not a fade.** `.lt-bolt` runs the real return-stroke envelope:
+  bright, a dip, a restrike, a second restrike, then a decaying afterglow (0/4/9/14/20/30/48/
+  100 % keyframes), plus a `--i`-tinted bloom and a full-screen flash warmed or cooled to the
+  frame's own sky.
+- **The shake is 120 Hz by construction.** One `requestAnimationFrame` loop reads a target
+  amplitude, picks a **random angle** every frame (`Math.random() * 2π`, random magnitude,
+  vertical share damped to 0.7) and writes `translate3d` onto the storm layer. On a 120 Hz
+  panel that is 120 retargets a second; on a 60 Hz panel it is one per frame — the shake can
+  never run faster than the display, and it never accumulates a delta, so there is nothing to
+  drift or stutter. The envelope decays by ×0.86 per frame.
+- **Motion blur is real, and free when off.** The same loop writes
+  `filter: blur(‖(dx,dy)‖ × 0.16 px)`, so a violent frame smears more than a settling one.
+  The bubble toggle sets `filter: none` outright. A frame-time guard drops the blur
+  automatically if the display cannot hold ~24 ms frames (`autoOff`, shown in the label), so
+  the effect degrades instead of lagging.
+- **Bubbles never shake.** They are siblings of `.lt-world`, not children, with
+  `backdrop-filter` glass, a 268 px control bubble (motion blur, shake, flash, thunder, test
+  strike, **End event**) and a 76 px round strike bubble; both drag by pointer capture, clamp
+  to the viewport, and remember their positions (`win7.lightning.ctrl` / `.fire`).
+- **Ending it.** `End event` (or `Esc`) clears `state.event`; that is the only way out, and
+  nothing behind the overlay is clickable while it runs. Thunder is the existing synthesiser
+  (`playThunder`), one distance-randomised crack per strike.

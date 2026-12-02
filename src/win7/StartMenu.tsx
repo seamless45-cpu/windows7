@@ -160,6 +160,7 @@ const PROGRAMS: PItem[] = [
     { label: "iSCSI Initiator", icon: "drive", run: () => openApp("iscsi") },
     app("azman", "Authorization Manager"),
     app("bsod", "Blue Screen of Death Simulator"),
+    app("lightning", "Lightning Tap Tap"),
   ] },
   { label: "Maintenance", icon: "folder", kids: [
     app("backup", "Backup and Restore"),

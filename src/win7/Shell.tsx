@@ -12,7 +12,7 @@ import { WindowLayer, showWindowSystemMenu } from "./Window";
 import { Taskbar } from "./Taskbar";
 import { StartMenu } from "./StartMenu";
 import { ContextMenuHost } from "./ui";
-import { PowerScreens, AltTab, Screensaver } from "./system";
+import { PowerScreens, AltTab, Screensaver, EventLayer } from "./system";
 import { JumpList, Flip3D, useShake, WallpaperShuffle } from "./aero";
 import { COLORS } from "./data";
 import { FadeLayer, ThemeMix } from "./Transitions";
@@ -439,6 +439,7 @@ export default function Shell() {
       <AltTab />
       <div ref={trailRef} className="trails">{Array.from({ length: 6 }, (_, i) => <i key={i} />)}</div>
       <Screensaver />
+      <EventLayer />
       <ThemeMix />
       <WallpaperShuffle />
       <PowerScreens />

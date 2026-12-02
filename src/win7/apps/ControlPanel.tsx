@@ -23,7 +23,7 @@ const CATS: { id: string; title: string; icon: string; items: string[]; links: [
   { id: "cat-system", title: "System and Security", icon: "security", items: ["actioncenter", "firewall", "system", "wupdate", "power", "devmgr", "reliability", "anytime", "eventvwr", "cleanmgr", "sysdiag", "services", "azman", "iscsi", "bsod", "msconfig", "compmgmt", "tasksched", "resmon", "diskmgmt", "sysrestore", "defender", "powershell", "secpol", "perfmon", "mdsched", "support", "backup", "bitlocker", "wei", "ra"], links: [["Review your computer's status", "actioncenter"], ["Back up your computer", "backup"], ["Find and fix problems", "support"], ["View event logs", "eventvwr"], ["Free up disk space", "cleanmgr"]] },
   { id: "cat-network", title: "Network and Internet", icon: "netcat", items: ["network", "inetopts", "rdp", "sync", "homegroup"], links: [["View network status and tasks", "network"], ["Choose homegroup and sharing options", "homegroup"]] },
   { id: "cat-hardware", title: "Hardware and Sound", icon: "hardware", items: ["devices", "sound", "power", "mouse", "keyboard", "mobility", "wfs"], links: [["View devices and printers", "devices"], ["Add a device", "devices"], ["Adjust commonly used mobility settings", "power"]] },
-  { id: "cat-programs", title: "Programs", icon: "programs", items: ["programs", "defaultprogs", "features", "gadgets", "games", "migwiz", "mce", "stkmgr"], links: [["Uninstall a program", "programs"], ["Default Programs", "defaultprogs"]] },
+  { id: "cat-programs", title: "Programs", icon: "programs", items: ["programs", "defaultprogs", "features", "gadgets", "games", "lightning", "migwiz", "mce", "stkmgr"], links: [["Uninstall a program", "programs"], ["Default Programs", "defaultprogs"]] },
   { id: "cat-users", title: "User Accounts and Family Safety", icon: "users", items: ["users", "credmgr"], links: [["Add or remove user accounts", "users"], ["Set up parental controls for any user", "users"]] },
   { id: "cat-appearance", title: "Appearance and Personalization", icon: "appearance", items: ["personalization", "display", "taskbar", "folderopts", "fonts", "aero", "eudc"], links: [["Change the theme", "personalization"], ["Change desktop background", "wallpaper"], ["Adjust screen resolution", "display"]] },
   { id: "cat-clock", title: "Clock, Language, and Region", icon: "clock", items: ["datetime", "region"], links: [["Change keyboards or other input methods", "region"], ["Change display language", "region"]] },
@@ -72,6 +72,7 @@ const PAGES: Record<string, PageDef> = {
   services: { title: "Administrative Tools", icon: "services", cat: "cat-system" },
   azman: { title: "Authorization Manager", icon: "shield", cat: "cat-system" },
   bsod: { title: "Blue Screen of Death Simulator", icon: "bsod", cat: "cat-system" },
+  lightning: { title: "Lightning Tap Tap", icon: "lightning", cat: "cat-programs" },
   iscsi: { title: "iSCSI Initiator", icon: "drive", cat: "cat-system" },
   msconfig: { title: "System Configuration", icon: "msconfig", cat: "cat-system" },
   compmgmt: { title: "Computer Management", icon: "cmg", cat: "cat-system" },
@@ -109,7 +110,7 @@ const PAGES: Record<string, PageDef> = {
   odbcad: { title: "ODBC Data Source Administrator", icon: "drive", cat: "cat-system" },
   sigverif: { title: "File Signature Verification", icon: "shield", cat: "cat-system" },
 };
-const ALL_ITEMS = ["admintools", "bsod", "printmgmt", "colorcpl", "recdisc", "compsvc", "odbcad", "sigverif", "actioncenter", "eventvwr", "cleanmgr", "sysdiag", "features", "anytime", "datetime", "defaultprogs", "devmgr", "devices", "display", "ease", "folderopts", "fonts", "gadgets", "games", "inetopts", "keyboard", "mobility", "mouse", "network", "personalization", "power", "programs", "region", "reliability", "sound", "system", "taskbar", "wupdate", "users", "firewall", "aero", "services", "msconfig", "compmgmt", "tasksched", "resmon", "diskmgmt", "sysrestore", "defender", "powershell", "fw", "secpol", "perfmon", "indexing", "cleartype", "mdsched", "rdp", "sync", "migwiz", "mce", "eudc", "wfs", "support", "tabtip", "stkmgr", "backup", "bitlocker", "homegroup", "credmgr", "wei", "ra"];
+const ALL_ITEMS = ["admintools", "bsod", "lightning", "printmgmt", "colorcpl", "recdisc", "compsvc", "odbcad", "sigverif", "actioncenter", "eventvwr", "cleanmgr", "sysdiag", "features", "anytime", "datetime", "defaultprogs", "devmgr", "devices", "display", "ease", "folderopts", "fonts", "gadgets", "games", "inetopts", "keyboard", "mobility", "mouse", "network", "personalization", "power", "programs", "region", "reliability", "sound", "system", "taskbar", "wupdate", "users", "firewall", "aero", "services", "msconfig", "compmgmt", "tasksched", "resmon", "diskmgmt", "sysrestore", "defender", "powershell", "fw", "secpol", "perfmon", "indexing", "cleartype", "mdsched", "rdp", "sync", "migwiz", "mce", "eudc", "wfs", "support", "tabtip", "stkmgr", "backup", "bitlocker", "homegroup", "credmgr", "wei", "ra"];
 
 const elevate = (name: string, fn: () => void) => uac({ name, publisher: "Microsoft Windows", onAllow: fn });
 
@@ -1451,6 +1452,7 @@ const COMP: Record<string, (p: { nav: (p: string) => void }) => React.ReactNode>
   sigverif: () => <CPLaunch app="sigverif" text="File Signature Verification checks that the system files on this PC carry a valid digital signature." />,
   azman: () => <CPLaunch app="azman" text="Authorization Manager defines user roles and the tasks each role can perform in this computer's authorization store." />,
   bsod: () => <BSODSimulator win={{ id: "cp", app: "bsod", title: "", x: 0, y: 0, w: 0, h: 0, min: false, max: false, z: 0, props: {} }} />,
+  lightning: () => <CPLaunch app="lightning" text="Tap the screen to strike real lightning. The storm takes over the desktop with its own draggable bubble controls — motion blur, shake strength and the End event button live there. Run: lightning" />,
   iscsi: () => <CPLaunch app="iscsi" text="iSCSI Initiator connects this computer to a storage device over the network, so its disk appears under Computer." />,
 };
 
