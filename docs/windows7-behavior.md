@@ -749,6 +749,16 @@ taskbar (`z-index: 40000`, below the saver's 90000) and with no taskbar button.
   as a **JPEG**, which has no alpha channel at all, and stored (`win7.lightning.backdrop`) so a
   re-open starts instantly. Every pass is individually guarded: a cross-origin wallpaper costs the
   wallpaper, not the backdrop.
+- **Two things the capture has to do, found by actually running it in Chromium.** (1) The capture
+  runs after the storm has mounted, so `.w7` already contains the event layer: rasterising it as-is
+  painted the storm's own black backdrop over the desktop and the result was a black rectangle.
+  The pass now sets `.event-layer { display: none }` for the duration of the clone (restored in a
+  `finally`) and skips any element inside it. (2) A serialised `foreignObject` is loaded through an
+  `<img>`, and an image document **cannot fetch external resources**, so every `<img>` icon came
+  out as an empty box. `inlineImages()` fetches each same-origin icon once (cached in
+  `ICON_CACHE`), swaps it for a data URL, and restores the originals afterwards. Both are verified
+  by dumping the stored `win7.lightning.backdrop` from a real browser session — the result shows
+  the desktop, its icons, the taskbar and the balloon.
 - **The channel is generated, not photographed.** There is no image data in the storm at all
   (`public/lightning/` has been removed). `bolt()` builds each channel by **recursive midpoint
   displacement**: it starts from the straight chord between the cloud base and the touchdown,
@@ -776,18 +786,25 @@ taskbar (`z-index: 40000`, below the saver's 90000) and with no taskbar button.
   no blur, bloom or drop-shadow on the channel; the only light is a short white exposure flash
   (`.lt-flash.on`, 420 ms) and a one-shot sky brightening. The sky itself is layered CSS
   gradients (`radial-gradient` cloud decks over a vertical storm gradient), not a photograph.
-- **The strike is ×4.5 the physical duration and the shake ×4.5 the physical amplitude.**
-  `STRIKE_MS` is **1890 ms** (a real channel lasts ~420 ms, which is a blink you can miss), the
-  envelope starts at up to **72 px** and decays ×0.965 per frame instead of ×0.86, so the storm is
-  genuinely thrown around for the whole strike rather than for a quarter of a second. The world
-  layer is inset by 12 % so a 72 px shake can never expose an edge, and the channel dims out over
-  the last 340 ms instead of blinking off.
+- **The shake lasts ×4.5 as long; the channel does not.** These are two clocks, deliberately:
+  `CHANNEL_MS = 420` is the bolt's own life — the reseed loop, the fade-out and the teardown all
+  run on it, because a real channel is a ~420 ms event and stretching it just held a static
+  skeleton on screen. `SHAKE_MS = 1890` (4.5 × 420) is the **shake envelope**: one kick releases
+  up to **72 px** and the loop decays it to nothing over 1890 ms, so the flash is over and the room
+  is still moving. The decay is time-based, not frame-based —
+  `SHAKE_DECAY_PER_S = 0.005 ** (1000 / SHAKE_MS)`, raised to `dt / 1000` (dt clamped at 64 ms)
+  each frame — so the same 1890 ms envelope plays on a 60 Hz and a 120 Hz panel, and a tab that
+  comes back mid-decay does not collapse the rest of it into one frame. Measured in a real
+  Chromium at 1280×800: the channel elements are gone at **444 ms**, the world is still writing
+  transforms at **1587 ms**, and the last visible movement is ~1.9 s. The world layer is inset by
+  12 % so a 72 px shake can never expose an edge, and the channel dims out over its last 140 ms
+  instead of blinking off.
 - **The shake is 120 Hz by construction.** One `requestAnimationFrame` loop reads a target
   amplitude, picks a **random angle** every frame (`Math.random() * 2π`, random magnitude,
   vertical share damped to 0.7) and writes `translate3d` onto the storm layer. On a 120 Hz
   panel that is 120 retargets a second; on a 60 Hz panel it is one per frame — the shake can
-  never run faster than the display, and it never accumulates a delta, so there is nothing to
-  drift. The envelope decays by ×0.86 per frame.
+  never run faster than the display. The envelope itself is what carries the ×4.5: it decays over
+  `SHAKE_MS` (see above), not over the channel's life.
 - **Sound is real clips, not synthesis.** `playThunder` fires the Windows `ir_inter` clip as the
   crack and the `tada` clip slowed to 0.55× as the rolling rumble, delayed by distance.
 - **Motion blur is real, and free when off.** The same loop writes
@@ -875,3 +892,32 @@ Every animation that belonged to the taskbar is gone — the bar's own slide/hov
 transitions, the button light-up when a window is restored, the thumbnail strip's fly-in, the jump
 list fade, and the tray flyouts' pop. They open and respond instantly. The **balloon tip** keeps its
 250 ms rise / 300 ms fade, because that is the only motion on the bar that carries meaning.
+
+## The cache worker: "my site isn't updating" (fixed)
+
+The deploy was fine; the **service worker pinned the first build it ever saw**. Four separate
+reasons, all fixed:
+
+- **The version was a constant.** `registerServiceWorker()` read
+  `process.env.NEXT_PUBLIC_BUILD_ID || "1"` — and nothing ever set that variable, so every deploy
+  registered `/sw.js?v=1` into caches named `w7-shell-1`. The browser compared bytes with the old
+  worker, saw nothing new, and the first build stayed in charge. `next.config.ts` now computes
+  `buildId` (`GITHUB_SHA`, or a timestamp) and exposes it as `NEXT_PUBLIC_BUILD_ID`.
+- **The worker script itself could stay byte-identical.** GitHub Pages serves `sw.js` with a
+  long-lived cache header, so an unchanged script may never be re-fetched. `scripts/publish-pages.mjs`
+  now replaces a `__W7_BUILD__` placeholder in the published `sw.js` on every publish: the bytes
+  change, and cache names include the stamp (`w7-shell-<version>-<build>`).
+- **Assets were cache-first.** Fingerprinted `/_next/static/*` files may be cache-first — a new
+  build produces new names — but wallpapers, sounds, icons and stylesheets have *stable* URLs, and
+  a cache-first stable URL is a stale file forever. They are now network-first (with
+  `cache: "no-cache"`, storing only real 200s) and fall back to the cache offline.
+- **Nothing ever took over.** Install calls `skipWaiting()` and activate calls `clients.claim()`;
+  `pwa.ts` listens for `controllerchange` and reloads the page **once** (guarded by a
+  `sessionStorage` stamp, so a bad deploy cannot reload-loop), so a new build lands on the next
+  load instead of after every tab is closed. Registration uses `updateViaCache: "none"` and calls
+  `reg.update()` on each load, so a tab left open for a week still notices the next deploy, and
+  the document carries `Cache-Control: no-cache` because Pages cannot set response headers.
+
+Verified in Chromium against a Pages-style `/windows7/` server: load with build A (`w7-shell-A`),
+redeploy as build B, reload — the active worker is B, the caches are `w7-shell-B`/`w7-runtime-B`,
+build A's caches are gone and the page is running B's chunks.

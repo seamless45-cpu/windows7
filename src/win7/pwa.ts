@@ -105,17 +105,67 @@ export function hasInstallFlag() {
   }
 }
 
-/** Registers /sw.js once the window has loaded. */
+/**
+ * Registers /sw.js once the window has loaded, and makes sure a new deploy
+ * actually replaces the running one.
+ *
+ * Three things keep the site from freezing on an old build:
+ *
+ * 1. the registration URL carries the build stamp, so a new deploy is a URL the
+ *    browser has never seen and it installs the new worker instead of comparing
+ *    bytes with the old one;
+ * 2. `updateViaCache: "none"` stops the HTTP cache from answering the worker
+ *    script request, and `registration.update()` is called on every load — a
+ *    tab left open for a week still notices the next deploy;
+ * 3. the new worker calls `skipWaiting()`/`clients.claim()`, so it takes over
+ *    immediately; when control changes under a page that was already running,
+ *    that page reloads itself exactly once to pick up the new chunks.
+ *
+ * The reload is skipped for the very first install (there is nothing older to
+ * replace) and guarded by a session flag, so a broken deploy cannot reload-loop.
+ */
 export function registerServiceWorker() {
   if (typeof window === "undefined") return;
   if (!("serviceWorker" in navigator)) return;
   if (process.env.NODE_ENV !== "production") return;
   const v = process.env.NEXT_PUBLIC_BUILD_ID || "1";
   const url = `${BASE}/sw.js?base=${encodeURIComponent(BASE)}&v=${encodeURIComponent(v)}`;
-  const go = () => {
-    navigator.serviceWorker.register(url, { scope: `${BASE}/` }).catch(() => {
-      /* private mode / blocked storage: the app still runs online */
+
+  /* Was this page already controlled by a worker when it loaded? If not, the
+     first `controllerchange` is the initial install, not an update. */
+  const hadController = !!navigator.serviceWorker.controller;
+  const RELOAD_KEY = "win7.sw.reloaded";
+
+  if (hadController) {
+    navigator.serviceWorker.addEventListener("controllerchange", () => {
+      let seen = "";
+      try {
+        seen = sessionStorage.getItem(RELOAD_KEY) || "";
+      } catch {
+        /* storage blocked */
+      }
+      if (seen === v) return;
+      try {
+        sessionStorage.setItem(RELOAD_KEY, v);
+      } catch {
+        /* storage blocked */
+      }
+      window.location.reload();
     });
+  }
+
+  const go = () => {
+    navigator.serviceWorker
+      .register(url, { scope: `${BASE}/`, updateViaCache: "none" })
+      .then((reg) => {
+        /* A worker that is already installed but waiting on an old page must be
+           promoted, and the update check must not be served from HTTP cache. */
+        reg.waiting?.postMessage("skip-waiting");
+        reg.update().catch(() => {});
+      })
+      .catch(() => {
+        /* private mode / blocked storage: the app still runs online */
+      });
   };
   if (document.readyState === "complete") go();
   else window.addEventListener("load", go, { once: true });

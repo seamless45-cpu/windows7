@@ -203,13 +203,36 @@ function toPath(paths: Seg[]): { body: string; core: string; tips: string } {
 const RESEED_MS = 10;
 
 /**
- * How long a strike is on screen.
+ * How long the *channel* itself is on screen.
  *
- * 420 ms is what a real channel lasts, but at that length it is a blink you can
- * miss; this event wants the storm to sit on screen long enough to watch. ×4.5
- * of the physical duration.
+ * 420 ms is what a real lightning channel lasts — return strokes re-ionise the
+ * same trunk for a fraction of a second, and then the leader is gone. That is
+ * the clock the bolt's own life runs on: the reseeding loop, the fade-out and
+ * the teardown in `strike()` all use it.
  */
-const STRIKE_MS = 1890;
+const CHANNEL_MS = 420;
+
+/**
+ * How long the *shake* lasts: 4.5× the channel's life.
+ *
+ * The extended duration belongs to the shake envelope only. The bolt still
+ * lives for its physical 420 ms; the desktop under it keeps shuddering for
+ * 1890 ms afterwards, which is how a close strike feels — the flash is over and
+ * the room is still moving. Deliberately a separate clock from `CHANNEL_MS`.
+ */
+const SHAKE_MS = 1890;
+
+/**
+ * Amplitude multiplier per *second*, derived from `SHAKE_MS`.
+ *
+ * The envelope released by one kick decays from the 72 px ceiling to 0.5 % of it
+ * — at which point the loop stops writing a transform at all — in exactly
+ * `SHAKE_MS`. It is expressed per second and raised to `dt / 1000` in the loop,
+ * so the same 1890 ms envelope plays out on a 60 Hz panel, a 120 Hz panel and in
+ * a background tab that resumes mid-decay. That is the "4.5×" — the *shake*,
+ * not the bolt.
+ */
+const SHAKE_DECAY_PER_S = Math.pow(0.005, 1000 / SHAKE_MS);
 
 const SETTINGS_KEY = "win7.lightning";
 const BACKDROP_KEY = "win7.lightning.backdrop";
@@ -277,13 +300,28 @@ async function captureBackdrop(): Promise<string | null> {
     const shellEl = document.querySelector<HTMLElement>(".w7");
     if (shellEl) {
       try {
-        const shot = await rasterise(shellEl);
-        if (shot) g.drawImage(shot, 0, 0, W, H);
+        /* `captureBackdrop` runs after the storm has mounted, so the `.w7` tree
+           already contains the (black) event layer. Rasterising it as-is was
+           painting the storm's own backdrop over the desktop — the capture came
+           out as a black rectangle. Strip the overlay for the duration of the
+           pass; it is hidden for one synchronous clone, not unmounted. */
+        const overlay = Array.from(shellEl.querySelectorAll<HTMLElement>(".event-layer"));
+        const prevDisplay = overlay.map((el) => el.style.display);
+        overlay.forEach((el) => { el.style.display = "none"; });
+        const restoreIcons = await inlineImages(shellEl);
+        try {
+          const shot = await rasterise(shellEl);
+          if (shot) g.drawImage(shot, 0, 0, W, H);
+        } finally {
+          restoreIcons();
+          overlay.forEach((el, i) => { el.style.display = prevDisplay[i]; });
+        }
       } catch { /* keep the wallpaper underneath */ }
     }
     for (const sel of [".w7 .start-menu", ".taskbar", ".flyout", ".ctx-host"]) {
       const el = document.querySelector<HTMLElement>(sel);
       if (!el) continue;
+      if (el.closest(".event-layer")) continue;
       try {
         const shot = await rasterise(el);
         if (shot) {
@@ -298,6 +336,47 @@ async function captureBackdrop(): Promise<string | null> {
   } catch {
     return null;
   }
+}
+
+/**
+ * Inline every `<img>` under `el` as a data URL, and return a function that puts
+ * the originals back.
+ *
+ * A serialised `foreignObject` is loaded through an `<img>`, and an image
+ * document is not allowed to fetch external resources: every icon reference came
+ * out as an empty box in the capture. Same-origin icons can be read with
+ * `fetch` and swapped for their own bytes, which the SVG can then draw.
+ */
+const ICON_CACHE = new Map<string, string>();
+
+async function inlineImages(el: HTMLElement): Promise<() => void> {
+  const restore: Array<{ img: HTMLImageElement; src: string }> = [];
+  const imgs = Array.from(el.querySelectorAll("img"));
+  await Promise.all(
+    imgs.map(async (img) => {
+      const src = img.getAttribute("src") || "";
+      if (!src || src.startsWith("data:")) return;
+      try {
+        let data = ICON_CACHE.get(src);
+        if (!data) {
+          const res = await fetch(src, { cache: "force-cache" });
+          if (!res.ok) return;
+          const buf = await res.arrayBuffer();
+          const type = res.headers.get("content-type") || "image/png";
+          let bin = "";
+          const bytes = new Uint8Array(buf);
+          for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+          data = `data:${type};base64,${btoa(bin)}`;
+          ICON_CACHE.set(src, data);
+        }
+        restore.push({ img, src });
+        img.setAttribute("src", data);
+      } catch {
+        /* leave the original: a missing icon beats a broken capture */
+      }
+    })
+  );
+  return () => restore.forEach(({ img, src }) => img.setAttribute("src", src));
 }
 
 /** Rasterise one element by serialising it into an SVG foreignObject. */
@@ -439,16 +518,18 @@ export function LightningTapTap({ win }: { win: Win }) {
            re-ionised on each return stroke */
         paint(seed + ((Math.random() * 1e6) | 0));
       }
-      if (now - started < STRIKE_MS) rafRef.current = requestAnimationFrame(reseed);
+      if (now - started < CHANNEL_MS) rafRef.current = requestAnimationFrame(reseed);
     };
     rafRef.current = requestAnimationFrame(reseed);
 
     window.setTimeout(() => setFlash((f) => Math.min(f, 0.35)), 90 * (flashLen / 100));
-    window.setTimeout(() => setFlash(0), 420 * (flashLen / 100));
+    window.setTimeout(() => setFlash(0), CHANNEL_MS * (flashLen / 100));
     /* the exposure curve: the flash is a spike, the channel keeps flickering,
-       then it dims out over the last ~400 ms instead of vanishing */
-    window.setTimeout(() => setFading(true), STRIKE_MS - 400);
-    window.setTimeout(() => { setActive(false); setFading(false); }, STRIKE_MS);
+       then it dims out over the last third of its life instead of vanishing.
+       The channel is gone after CHANNEL_MS — the shake outlives it on its own
+       clock (SHAKE_MS) and is driven by the kick below, not by this teardown. */
+    window.setTimeout(() => setFading(true), CHANNEL_MS - 140);
+    window.setTimeout(() => { setActive(false); setFading(false); }, CHANNEL_MS);
 
     strikes.current += 1;
     setCount(strikes.current);
@@ -470,17 +551,20 @@ export function LightningTapTap({ win }: { win: Win }) {
   useEffect(() => {
     const el = shakeRef.current;
     if (!el) return;
-    /* the shake amplitude: the slider is a percentage of a 16 px base, and the
-       whole envelope is 4.5× the old one (max ~72 px, i.e. a genuine jolt rather
-       than a tremor) with a slower decay so it is felt for the strike's life */
+    /* The shake amplitude: the slider is a percentage of a 16 px base, so 100 %
+       is a 16 px tremor and the storm kicks it to 72 px — a genuine jolt. The
+       decay below is what makes that jolt *last*: it is released at 72 px and
+       runs out exactly `SHAKE_MS` later, independent of how long the bolt
+       itself lives. */
     kickRef.current = () => { ampRef.current = Math.min(72, Math.max(ampRef.current, shakeAmt.current * 0.72)); };
     let raf = 0;
     let last = 0;
     let slow = 0;
     const loop = (t: number) => {
       /* frame-time guard: drop the blur before it can cost a frame */
+      let dt = 0;
       if (last) {
-        const dt = t - last;
+        dt = t - last;
         slow = dt > 24 ? slow + 1 : Math.max(0, slow - 1);
         if (slow > 6 && blurRef.current) { blurRef.current = false; slow = 0; setAutoOff(true); }
       }
@@ -493,7 +577,10 @@ export function LightningTapTap({ win }: { win: Win }) {
         const dy = Math.sin(a) * mag * 0.7;
         el.style.transform = `translate3d(${dx.toFixed(2)}px,${dy.toFixed(2)}px,0)`;
         if (blurRef.current) el.style.filter = `blur(${(Math.hypot(dx, dy) * 0.16).toFixed(2)}px)`;
-        ampRef.current *= 0.965;
+        /* time-based, not frame-based: the same envelope over SHAKE_MS whatever
+           the refresh rate. dt is clamped at 64 ms so a resumed tab cannot
+           collapse the whole envelope into a single frame. */
+        ampRef.current *= Math.pow(SHAKE_DECAY_PER_S, Math.min(dt, 64) / 1000);
       } else if (ampRef.current !== 0) {
         el.style.transform = "translate3d(0,0,0)";
         el.style.filter = "none";
