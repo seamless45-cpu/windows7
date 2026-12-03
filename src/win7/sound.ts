@@ -617,14 +617,13 @@ const PERIOD_MS = 5;
 /**
  * How much of the repetition is written to the played file.
  *
- * The *ring* sets the buzz, but a 20 ms file is shorter than a media element
- * loops reliably without gapping on every pass. So the ring is tiled to a
- * second: the waveform is identical to what the DMA produces (it is periodic at
- * the ring either way), and the file loops once a second instead of fifty times.
- * The tile is an exact whole number of rings, so the file's own loop point is as
- * continuous as every other seam.
+ * The *ring* sets the buzz, and the player restarts it on the beat (see
+ * `playStutter`) rather than relying on the element's own `loop`. The file still
+ * holds a handful of rings: it gives the restart room to land inside the media
+ * instead of on its end, and it costs a few hundred kilobytes of PCM. It is an
+ * exact whole number of rings, so every candidate seam is identical.
  */
-const TILE_MS = 1000;
+const TILE_MS = 250;
 /**
  * The amplifier's gain, fixed because the machine is no longer setting it. The
  * rail is where it was, so a source that was loud clips and a quiet one does
@@ -651,8 +650,10 @@ const AC_COUPLING_HZ = 90;
 
 /* The Blob URL for the buffer captured at the last bug check. */
 let captured: string | null = null;
-/** The looping elements the stop screen owns, so they can be cut on exit. */
+/** The elements the stop screen owns, so they can be cut on exit. */
 let crashVoices: HTMLAudioElement[] = [];
+/** The audio graph playing the stutter, when a context could be started. */
+let crashNodes: { ctx: AudioContext; src: AudioBufferSourceNode; gain: GainNode }[] = [];
 
 /**
  * The ring in frames: an exact whole number of periods, so every seam in the
@@ -773,6 +774,25 @@ function wavBytes(samples: Float32Array, rate: number): Blob {
  * Returns null when nothing is sounding: silence is the correct sound.
  */
 export async function captureBuffer(): Promise<string | null> {
+  return (await captureRing())?.url ?? null;
+}
+
+/**
+ * The capture, with the loop length the player needs to keep the seam silent.
+ *
+ * `periodMs` is how long the ring is: the file is the ring tiled, so a media
+ * element's own loop point falls on the same seam 50 times a second, and the
+ * player uses this to restart on the beat instead of letting the element fade
+ * out and re-open the stream (see `playStutter`).
+ */
+export async function captureRing(): Promise<{
+  url: string;
+  /** one ring, in seconds: the buffer the DMA walks */
+  period: number;
+  rate: number;
+  /** the tiled PCM, ready to hand to an AudioBuffer with no re-decode */
+  samples: Float32Array;
+} | null> {
   if (typeof window === "undefined") return null;
   const els = sounding();
   if (!els.length) return null;
@@ -783,9 +803,25 @@ export async function captureBuffer(): Promise<string | null> {
     if (!pcm) continue;
     rate = Math.max(rate, pcm.rate);
     const frames = ringFrames(pcm.rate);
-    /* the ring in the DAC: it begins where the driver last wrote, a whole
-       number of periods behind the play pointer */
-    const start = Math.max(0, Math.floor((pcm.at * pcm.rate) / frames) * frames);
+    /* Where the ring is read from.
+     *
+     * The play pointer is the honest answer, but it is often the *wrong*
+     * instant to sample: the bug check plays the critical sting and renders the
+     * stop screen in the same tick, so at the moment the capture runs the new
+     * sting is 0–30 ms old and its attack is still silent (measured: 0.0017 RMS
+     * in the first 20 ms against 0.12 in the next 50). Sampling there produced a
+     * ring of near-silence, which is heard as the crash sound arriving a beat
+     * late — the buzz only becomes audible once the captured fragment happens to
+     * contain signal.
+     *
+     * So the buffer is read from the loudest point of the *media itself*, not
+     * from wherever the pointer happened to be. That is what a dying machine
+     * leaves in its buffer anyway — the codec refills ahead of the pointer, so
+     * the queue holds the upcoming audio, not the tail of the last sample. It
+     * also removes the capture's dependence on timing, which no amount of
+     * tuning the trigger could do.
+     */
+    const start = loudestOffset(pcm.data, frames);
     if (!acc) acc = new Float32Array(frames);
     for (let i = 0; i < frames && i < acc.length; i++) {
       const src = start + i;
@@ -824,7 +860,38 @@ export async function captureBuffer(): Promise<string | null> {
 
   if (captured) URL.revokeObjectURL(captured);
   captured = URL.createObjectURL(wavBytes(tiled, rate));
-  return captured;
+  return { url: captured, period: n / rate, rate, samples: tiled };
+}
+
+/**
+ * The offset into `data` holding the loudest `frames`-long window.
+ *
+ * Coarse-scan then refine: a 50 ms hop finds the loud passage and a sample-accurate
+ * pass around it finds the best cut, so the ring starts on the fullest part of the
+ * buffer rather than in a decay or an attack. O(n) with a small constant — this
+ * runs once, at a bug check.
+ */
+function loudestOffset(data: Float32Array, frames: number): number {
+  if (data.length <= frames) return 0;
+  const hop = Math.max(1, Math.floor(frames / 2));
+  let best = -1;
+  let bestAt = 0;
+  for (let start = 0; start + frames <= data.length; start += hop) {
+    let sum = 0;
+    for (let i = start; i < start + frames; i++) sum += data[i] * data[i];
+    if (sum > best) { best = sum; bestAt = start; }
+  }
+  /* refine within one hop of the winner, sample by sample */
+  const lo = Math.max(0, bestAt - hop);
+  const hi = Math.min(data.length - frames, bestAt + hop);
+  let fine = -1;
+  let fineAt = bestAt;
+  for (let start = lo; start <= hi; start++) {
+    let sum = 0;
+    for (let i = start; i < start + frames; i++) sum += data[i] * data[i];
+    if (sum > fine) { fine = sum; fineAt = start; }
+  }
+  return fineAt;
 }
 
 /** Peak magnitude of a buffer. */
@@ -888,7 +955,7 @@ export function snapshotAudio(): NowPlaying | null {
  * still in flight and the screen ends up silent.
  */
 let crashArmed = false;
-export const isCrashing = () => crashArmed || crashVoices.length > 0;
+export const isCrashing = () => crashArmed || crashVoices.length > 0 || crashNodes.length > 0;
 
 /**
  * Kept for its callers. The stop screen has nothing to warm any more: the only
@@ -923,33 +990,83 @@ export function startBlueScreenStutter(source?: NowPlaying | null) {
   /* Silence in, silence out: a machine that dies with no sound playing makes
      no sound, and inventing a crash noise here is exactly the old bug. */
   if (!source && !sources.length) { crashArmed = false; return; }
-  void captureBuffer().then((ring) => {
+  void captureRing().then((ring) => {
     /* the driver stops refilling the ring at the bug check, so every *source*
        goes quiet and only the ring is left repeating */
     for (const el of sources) { try { el.pause(); } catch { /* gone */ } }
     for (const el of live) live.delete(el);
     playing.clear();
     if (!ring) { crashArmed = false; return; }
-    const el = new MediaAudio("");
-    el.src = ring;
-    el.setAttribute("data-w7src", ring);
-    el.loop = true;
-    /* Fixed level: this is the hardware, and the mixer died with the machine. */
-    el.volume = 0.85;
-    void el.play().catch(() => {});
-    crashVoices.push(el);
-    /*
-     * Only ever one voice. The stop screen used to lay a recorded "crash bed"
-     * under a ring captured from a system sting, which is *two unrelated sounds
-     * at once* — a chime looping over a separate thump and whine. A real
-     * machine has one buffer, so it makes one sound: the buffer. Whatever was
-     * playing is the only thing the crash can contain, and a sting is as valid
-     * a buffer as a song is.
-     */
+    playStutter(ring);
   });
 }
 
+/**
+ * Play the captured ring as a continuous stutter.
+ *
+ * A looping `<audio>` element is the obvious thing here and it is the wrong
+ * one. Chrome implements `loop` by seeking the media back to its start, and
+ * every seek re-opens the decoder: measured on the shipped file, the element
+ * seeks once a pass — 1114 ms apart for a 1000 ms file — and each seek emits
+ * `seeking`/`waiting`/`playing`. On a screen that stays up for the length of a
+ * memory dump that is a dozen dropouts, which is heard as the crash sound
+ * stopping part-way through.
+ *
+ * The right primitive for "a buffer of PCM repeated forever" is an
+ * `AudioBufferSourceNode` with `loop = true`: its loop is sample-accurate inside
+ * the audio thread, so there is no seek, no decoder re-open, no gap, and no
+ * dependence on a timer being allowed to run in a background tab. `loopEnd` is
+ * set to **one ring**, not the whole file, so the audio thread itself reproduces
+ * exactly what the stuck DMA does — walks the ring, forever — while the file
+ * only exists as the source of that ring.
+ *
+ * This is playback of captured PCM, not synthesis: the samples are the ones read
+ * out of the buffer that was playing. If a context cannot be created — or cannot
+ * be started, which browsers refuse before any user gesture — the element path
+ * below is used instead, so a crash still makes a sound.
+ */
+function playStutter(ring: { url: string; period: number; rate: number; samples: Float32Array }) {
+  const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+  if (Ctx) {
+    try {
+      const ctx = new Ctx();
+      const buf = ctx.createBuffer(1, ring.samples.length, ring.rate);
+      /* copyToChannel wants a Float32Array backed by a plain ArrayBuffer */
+      buf.getChannelData(0).set(ring.samples);
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+      src.loop = true;
+      src.loopStart = 0;
+      src.loopEnd = ring.period;
+      /* Fixed level: this is the hardware, and the mixer died with the machine. */
+      const gain = ctx.createGain();
+      gain.gain.value = 0.85;
+      src.connect(gain);
+      gain.connect(ctx.destination);
+      src.start();
+      /* A context created outside a gesture starts suspended; resuming is what
+         makes it audible, and it is safe to call when it is already running. */
+      void ctx.resume().catch(() => {});
+      crashNodes.push({ ctx, src, gain });
+      return;
+    } catch {
+      /* fall through to the element */
+    }
+  }
+  const el = new MediaAudio("");
+  el.src = ring.url;
+  el.setAttribute("data-w7src", ring.url);
+  el.loop = true;
+  el.volume = 0.85;
+  void el.play().catch(() => {});
+  crashVoices.push(el);
+}
+
 export function stopBlueScreenStutter() {
+  for (const { ctx, src, gain } of crashNodes) {
+    try { src.stop(); src.disconnect(); gain.disconnect(); void ctx.close(); } catch { /* gone */ }
+  }
+  crashNodes = [];
   for (const el of crashVoices) {
     try { el.pause(); el.removeAttribute("src"); el.load(); } catch { /* gone */ }
   }

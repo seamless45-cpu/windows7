@@ -198,7 +198,8 @@ check(
        buffer it captured, so one voice and nothing recorded */
     !/ir_crash_loop\.mp3/.test(snd) &&
     !/BUZZ_HZ|STUCK_MS/.test(snd) &&
-    !/createOscillator|createGain/.test(snd)
+    /* no generator: a Web Audio gain stage is fine, an oscillator is not */
+    !/createOscillator/.test(snd)
 );
 check("thunder is two real clips", /export function playThunder/.test(snd) && /ir_inter\.mp3/.test(snd) && /tada\.mp3/.test(snd));
 check("Control Panel and the Start menu list the simulator", /bsod: \{ title: "Blue Screen of Death Simulator"/.test(cp) && /app\("bsod", "Blue Screen of Death Simulator"\)/.test(menu));
