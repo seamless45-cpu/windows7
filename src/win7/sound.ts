@@ -629,9 +629,27 @@ export function warmCrashBuffer() {
 export function startBlueScreenStutter(source?: NowPlaying | null) {
   if (typeof window === "undefined") return;
   stopBlueScreenStutter();
-  if (snd.muted || snd.vol <= 0) return;
+  /* One guard only: the user's mute switch. Everything else is fixed level.
+     The stuck buffer is the *hardware*, so it does not run through the sound
+     scheme's trim, and it is not scaled by the system volume — a crash at 20 %
+     volume used to be a whisper under the bug check, which is why the stop
+     screen sounded wrong. Muted stays muted, because that is the user's explicit
+     instruction and nothing here should override it. */
+  if (snd.muted) return;
   const src = source || snapshotAudio();
   if (!src) return;
+  /* A machine that stops does not keep playing its sounds at full volume under
+     the stutter. The last clip used to carry on to its natural end — a crash
+     during the logon chime meant the chime finished, loudly, over the bug
+     check, which is why the stop screen sounded wrong. Everything audible is
+     cut to the buffer being frozen, and only that buffer and the 900 Hz tone
+     are left running. */
+  for (const el of live) {
+    if (el.paused || el.ended) continue;
+    try { el.pause(); } catch { /* already gone */ }
+    live.delete(el);
+  }
+  playing.clear();
   /* a slice of the buffer that was in flight: start just before the moment the
      machine caught fire, and loop 90 ms of it as one seamless-ish fragment */
   /* 1. the frozen buffer. A 90 ms window of what was playing, re-seeked as it
@@ -644,7 +662,8 @@ export function startBlueScreenStutter(source?: NowPlaying | null) {
   if (blob) {
     el.src = blob;
     el.setAttribute("data-w7src", src.url);
-    el.volume = level({ vol: 0.45 }, src.scheme);
+    /* under the buzz, not level with it */
+    el.volume = 0.5;
     const reseek = () => {
       if (el.paused || el.ended) return;
       if (el.currentTime - startAt >= STUCK_MS / 1000 || el.currentTime < startAt - 0.001) {
@@ -662,7 +681,7 @@ export function startBlueScreenStutter(source?: NowPlaying | null) {
     /* the bytes could not be read: let the stock crash clip stand in */
     el.src = `${BASE}/sounds/default/ir_end.mp3`;
     el.loop = true;
-    el.volume = level({ vol: 0.45 }, src.scheme);
+    el.volume = 0.5;
     void el.play().catch(() => {});
   }
   crashVoices.push(el);
@@ -676,7 +695,9 @@ export function startBlueScreenStutter(source?: NowPlaying | null) {
     buzz.src = buzzSrc;
     buzz.setAttribute("data-w7src", BUZZ_CLIP.url);
     buzz.loop = true;
-    buzz.volume = level({ vol: 0.9 }, "Windows Default");
+    /* fixed level, not the mixer: this is the hardware's whine, and the mixer
+       died with the machine. 0.85 is loud enough to sit under the fragment. */
+    buzz.volume = 0.85;
     void buzz.play().catch(() => {});
     crashVoices.push(buzz);
   }

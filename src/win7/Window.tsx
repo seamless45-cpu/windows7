@@ -163,13 +163,29 @@ const WindowFrame = memo(function WindowFrame({ win, active, peek, wx, wy, ww, w
     const p = Math.max(0, Math.min(1, t));
     const ease = open ? Math.sqrt(p) : 1 - Math.sqrt(1 - p);
     const inv = 1 - ease;
-    const pitch = open ? inv * 5 : ease * -5;
-    const yaw = open ? 0 : ease * -2;
+    /* ---------------------------------------------------------------------
+     * HANDEDNESS. DWM's model numbers are written for its own camera, whose
+     * matrix contains `Scale(1, 1, -1)` — it flips the z axis before
+     * projecting. CSS has no such flip, so carrying the numbers over verbatim
+     * mirrors the motion through the screen plane:
+     *
+     *   • `zTrans = +0.1` means "a tenth of the height *behind* the screen" in
+     *     DWM. In CSS, +z is *toward the viewer*, so the same number makes the
+     *     window start 15 % larger and shrink into place — an inverted open.
+     *   • likewise every rotation about x/y comes out negated.
+     *
+     * Hence HZ = −1 applied to z and to pitch/yaw below, which is what the
+     * camera's flip amounts to. (Verified with a box probe: with the flip the
+     * open starts ~600 px wide and grows to 640; without it, 738 → 640.)
+     * ------------------------------------------------------------------- */
+    const HZ = -1;
+    const pitch = HZ * (open ? inv * 5 : ease * -5);
+    const yaw = HZ * (open ? 0 : ease * -2);
     const pivotY = open ? 0.5 : 1;
     /* DWM's perspective is 1.01 in window-size units; scale-shrink cancels it */
     const depth = 1.01 * h;
     const shrink = 1 / 1.01;
-    const z = open ? inv * 0.1 : 0;
+    const z = HZ * (open ? inv * 0.1 : 0);
     const dy = open ? inv * -0.017 : 0;
     /* hinge offset: the pivot sits at `pivotY` of the frame's height, measured
        from the centre (which is where the camera and CSS's origin both are) */
@@ -561,9 +577,11 @@ const WindowFrame = memo(function WindowFrame({ win, active, peek, wx, wy, ww, w
       const piv = fh / 2;
       const persp = (1.01 * fh).toFixed(1);
       return {
+        /* DWM's `v1 * (-5°, -8°, -1°)`, through the same camera flip as the
+           open/close (see HZ in `aeroStep`): the signs invert in CSS. */
         transform: `perspective(${persp}px) translate(${x.toFixed(2)}px, ${y.toFixed(2)}px) `
           + `translateY(${piv.toFixed(2)}px) scale(${sxc.toFixed(4)}, ${syc.toFixed(4)}) `
-          + `rotateX(${(v1 * -5).toFixed(2)}deg) rotateY(${(v1 * -8).toFixed(2)}deg) rotateZ(${(v1 * -1).toFixed(2)}deg) `
+          + `rotateX(${(-v1 * -5).toFixed(2)}deg) rotateY(${(-v1 * -8).toFixed(2)}deg) rotateZ(${(-v1 * -1).toFixed(2)}deg) `
           + `translateY(${(-piv).toFixed(2)}px)`,
         opacity: +op.toFixed(4),
         visibility: "visible" as const,

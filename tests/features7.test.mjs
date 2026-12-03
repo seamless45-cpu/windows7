@@ -308,7 +308,9 @@ check("maximize/restore anchors the Aero edge instead of the centre", /prevG\.ma
 check("the close peels up from the frame's bottom edge (DWM's pivotY 1)", /const pivotY = open \? 0\.5 : 1;/.test(await src("src/win7/Window.tsx")) && /const pivotPx = \(pivotY - 0\.5\) \* h;/.test(await src("src/win7/Window.tsx")));
 check("the taskbar has no animations except the balloon", /\.taskbar \{[^}]*transition: none/.test(css) && /\.tb-btn \{[^}]*transition: none/.test(css) && /\.flyout \{[^}]*animation: none/.test(css) && /\.jumplist \{ animation: none/.test(css.replace(/\n/g, " ")) && /\.thumbs \{[^}]*animation: none/.test(css.replace(/\n/g, " ")) && /\.balloon \{[^}]*animation: balloonin/.test(css));
 check("the balloon is a Win 7 speech bubble, not a yellow box", /\.balloon \{[\s\S]{0,400}border: 1px solid #8b8b8b/.test(css) && /\.balloon-tail/.test(css) && /className=\{`balloon ball-\$\{pos\}/.test(tb));
-check("the balloon rises 250 ms, dwells 9 s and fades out over 300 ms", /@keyframes balloonin \{ from \{ opacity: 0; transform: translateY\(8px\)/.test(css) && /dismiss, 9000\)/.test(tb) && /animation: balloonout \.3s/.test(css));
+check("the balloon fades in over 250 ms and out over 300 ms, with no slide", /@keyframes balloonin \{ from \{ opacity: 0; \} to \{ opacity: 1; \}/.test(css) && /@keyframes balloonout \{ from \{ opacity: 1; \} to \{ opacity: 0; \}/.test(css) && /dismiss, 9000\)/.test(tb) && /animation: balloonout \.3s linear/.test(css) &&
+    !/@keyframes balloon(in|out) \{[^}]*translate/.test(css));
+check("the balloon still animates with the taskbar's animations off", !/\.nomotion-panels \.balloon \{ animation: none/.test(css) && /\.nomotion-panels \.balloon \{ animation-duration: \.25s/.test(css));
 check("a new balloon never inherits the last one's exit state", /if \(shownId !== id\) \{ setShownId\(id\); setClosing\(false\); setGone\(false\); \}/.test(tb));
 const sndsrc = await src("src/win7/sound.ts");
 check("only the imported Vista sets are levelled, by element volume", /const TRIM: Record<string, number> = \{ VistaDefault: 5\.3/.test(sndsrc) && /const trimOf = \(scheme: string\) => TRIM\[folder\(scheme\)\]/.test(sndsrc) && /snd\.vol \* trimOf\(scheme\)/.test(sndsrc));
@@ -408,16 +410,25 @@ check(
     !/animation: winopen/.test(css) && !/@keyframes winopen/.test(css)
 );
 check(
-  "open starts pitched +5° from 0.1 frame-heights back, and settles flat",
-  /const pitch = open \? inv \* 5 : ease \* -5;/.test(winSrc) &&
-    /const z = open \? inv \* 0\.1 : 0;/.test(winSrc) &&
+  "open starts pitched and a tenth of a height back, and settles flat",
+  /const HZ = -1;/.test(winSrc) &&
+    /const pitch = HZ \* \(open \? inv \* 5 : ease \* -5\);/.test(winSrc) &&
+    /const z = HZ \* \(open \? inv \* 0\.1 : 0\);/.test(winSrc) &&
     /const dy = open \? inv \* -0\.017 : 0;/.test(winSrc) &&
     /opacity: open \? ease : 1 - p/.test(winSrc)
+);
+// The regression this fixed: CSS +z is *toward* the viewer, DWM's is away, so
+// carrying zTrans over unflipped started the open 15 % too large (738 -> 640 px)
+// and made it shrink into place.
+check(
+  "the open grows into place instead of shrinking into it",
+  /CSS, \+z is \*toward the viewer\*/.test(winSrc) && /const HZ = -1;/.test(winSrc) &&
+    !/const z = open \? inv \* 0\.1 : 0;/.test(winSrc)
 );
 check(
   "close is shorter than open, tilts the other way and fades linearly",
   /const OPEN_MS = 250;/.test(winSrc) && /const CLOSE_MS = 166;/.test(winSrc) &&
-    /const yaw = open \? 0 : ease \* -2;/.test(winSrc) &&
+    /const yaw = HZ \* \(open \? 0 : ease \* -2\);/.test(winSrc) &&
     /duration: CLOSE_MS, easing: "linear", fill: "forwards"/.test(winSrc)
 );
 check(
@@ -457,9 +468,9 @@ check(
   "minimize folds into the taskbar button the way DWM does it",
   /const finalW = bw \* 0\.6;/.test(winSrc) &&
     /const top = br \? br\.top - finalH/.test(winSrc) &&
-    /rotateX\(\$\{\(v1 \* -5\)/.test(winSrc) &&
-    /rotateY\(\$\{\(v1 \* -8\)/.test(winSrc) &&
-    /rotateZ\(\$\{\(v1 \* -1\)/.test(winSrc) &&
+    /rotateX\(\$\{\(-v1 \* -5\)/.test(winSrc) &&
+    /rotateY\(\$\{\(-v1 \* -8\)/.test(winSrc) &&
+    /rotateZ\(\$\{\(-v1 \* -1\)/.test(winSrc) &&
     /const op = restoring \? cv : cv \* 0\.85;/.test(winSrc) &&
     /const piv = fh \/ 2;/.test(winSrc)
 );

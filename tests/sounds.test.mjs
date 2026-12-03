@@ -205,6 +205,20 @@ check(
   /if \(w\.min && !w\.closing\) playSys\("restore-up"\);/.test(storeSrc2)
 );
 
+/* ---------------------------------- the crash is the hardware, not the mixer */
+check(
+  "the crash cuts every other sound instead of playing over them",
+  /for \(const el of live\) \{[^}]*el\.pause\(\)/.test(soundTs) &&
+    /export function startBlueScreenStutter[\s\S]{0,1600}playing\.clear\(\);/.test(soundTs)
+);
+check(
+  "the stuck buffer does not run through the scheme trim or the volume slider",
+  /if \(snd\.muted\) return;/.test(soundTs) &&
+    !/level\(\{ vol: [\d.]+ \}, src\.scheme\)/.test(soundTs) &&
+    /el\.volume = 0\.5;/.test(soundTs) &&
+    /buzz\.volume = 0\.85;/.test(soundTs)
+);
+
 /* ------------------------------------------- Speech Recognition events wired */
 for (const k of ["speech-on", "speech-off", "speech-sleep", "speech-misrecognition", "speech-disambiguation"]) {
   check(`speech event "${k}" is played`, joined.includes(`playSys("${k}")`));
