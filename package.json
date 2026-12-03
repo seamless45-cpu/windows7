@@ -17,7 +17,8 @@
     "icons": "node scripts/make-icons.mjs",
     "test:accuracy": "node tests/accuracy.test.mjs",
     "test:sounds": "node tests/sounds.test.mjs",
-    "import:vista-sounds": "node scripts/import-vista-sounds.mjs"
+    "import:vista-sounds": "node scripts/import-vista-sounds.mjs",
+    "probe:setup": "node scripts/setup-probe.mjs"
   },
   "dependencies": {
     "next": "16.2.6",

@@ -64,6 +64,43 @@ export function isStandalone() {
   return ios || window.matchMedia?.("(display-mode: standalone)").matches === true;
 }
 
+/**
+ * Why the browser has not offered an install prompt yet.
+ *
+ * Chrome is deliberately conservative: it withholds `beforeinstallprompt` until
+ * the app meets its installability criteria *and* it has seen enough engagement,
+ * and it never offers it inside an iframe. Every one of those cases used to end
+ * with the Start menu simply hiding "Install this PC", which reads as "this app
+ * cannot be installed" when the truth is usually "not yet, or not here".
+ * The menu now shows the entry and explains which case it is.
+ */
+export type InstallBlocker =
+  /** No prompt yet, but the app does meet the criteria — Chrome is waiting on engagement. */
+  | "pending"
+  /** Running inside a frame: browsers do not install frameless-hosted apps. */
+  | "framed"
+  /** Already running as an installed app. */
+  | "installed"
+  /** A real blocker: no service worker, or no manifest, or an insecure origin. */
+  | "unsupported";
+
+export function installBlocker(): InstallBlocker {
+  if (typeof window === "undefined") return "unsupported";
+  if (isStandalone()) return "installed";
+  if (window.self !== window.top) return "framed";
+  if (!window.isSecureContext) return "unsupported";
+  if (!("serviceWorker" in navigator)) return "unsupported";
+  return "pending";
+}
+
+/** Where the browser's own install UI lives, per engine. */
+export function installHint(): string {
+  const ua = typeof navigator === "undefined" ? "" : navigator.userAgent;
+  if (/Firefox\//.test(ua)) return "Use the address bar's page-actions menu and choose Install.";
+  if (/Safari\//.test(ua) && !/Chrome\//.test(ua)) return "Use Share, then Add to Home Screen.";
+  return "Use the install icon in the address bar, or the browser menu (⋮) → Install Windows 7 Ultimate.";
+}
+
 /** Runs the browser's install prompt. Resolves to the user's choice. */
 export async function promptInstall(): Promise<"accepted" | "dismissed" | "unavailable"> {
   if (!deferred) return "unavailable";

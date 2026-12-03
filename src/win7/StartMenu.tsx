@@ -2,14 +2,14 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   useStore, getState, setState, openApp, openCP, openPath, openNode, searchFs, isIndexed, tbThick, shutdown, restart, sleep, lock, logoff, hibernate, showMenu, view, setSettings, MenuItem,
-  jumpRecent, openJumpList,
+  jumpRecent, openJumpList, notify,
 } from "./store";
 import { APPS } from "./registry";
 import { allPrograms } from "./catalog";
 import { Icon, appIcon, nodeIcon } from "./icons";
 import { userPic } from "./data";
 import { focusNoKeyboard } from "./softKeyboard";
-import { useCanInstall, promptInstall, markInstallFlag } from "./pwa";
+import { useCanInstall, promptInstall, markInstallFlag, installBlocker, installHint, isStandalone } from "./pwa";
 
 interface PItem { label: string; icon: string; run?: () => void; kids?: PItem[]; desc?: string }
 
@@ -223,6 +223,9 @@ export function StartMenu() {
   const [pwr, setPwr] = useState(false);
   const inp = useRef<HTMLInputElement>(null);
   const canInstall = useCanInstall();
+  const hasInstallFlag = () => {
+    try { return localStorage.getItem("win7.pwa.installed") === "1"; } catch { return false; }
+  };
   const th = tbThick(settings);
   const pos = settings.taskbar.pos;
   const user = settings.users.find((u) => u.name === settings.currentUser);
@@ -492,8 +495,33 @@ export function StartMenu() {
         {place("Default Programs", "defaultprogs", () => openCP("defaultprogs"))}
         {place("Help and Support", "help", () => openApp("help"))}
         {/* Windows has no such item; on a browser the "PC" can be installed as an
-            app, so it belongs here rather than in a banner over the desktop. */}
-        {canInstall && place("Install this PC", "setup", () => { void promptInstall().then((r) => { if (r === "accepted") markInstallFlag(); }); })}
+            app, so it belongs here rather than in a banner over the desktop.
+
+            The entry used to appear only when the browser had already offered a
+            prompt, which made a perfectly installable app look un-installable —
+            Chrome withholds the prompt until it has seen enough engagement, and
+            never offers one inside a frame. It is now always offered (except
+            when already installed) and explains what the browser is waiting
+            for, so "install" is always actionable instead of invisible. */}
+        {!isStandalone() && place(hasInstallFlag() ? "Reinstall this PC" : "Install this PC", "setup", () => {
+          void promptInstall().then((r) => {
+            if (r === "accepted") { markInstallFlag(); return; }
+            const why = installBlocker();
+            notify({
+              title: "Install this PC",
+              text: why === "framed"
+                ? "This page is running inside a frame, and browsers do not install an app from one. Open it in its own tab first."
+                : why === "unsupported"
+                  ? "This browser cannot install the app. " + installHint()
+                  : why === "installed"
+                    ? "The PC is already installed — launch it from your Start menu or dock."
+                    : canInstall
+                      ? "The install prompt was dismissed. Choose Install this PC to try again."
+                      : "The browser has not offered its install prompt yet — it waits until it has seen enough use. " + installHint(),
+              icon: "info",
+            });
+          });
+        })}
         <div className="sm-rspace" />
         <div className="sm-power">
           <button className="sm-shut" onClick={() => run(shutdown)}>

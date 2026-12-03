@@ -12,8 +12,8 @@
  * the features that depended on them were rebuilt around playable clips:
  *
  *  • the rolling output recorder that froze the last fragment at a bug check —
- *    replaced by a looping slice of the sound that was actually playing, under
- *    the crash bed (`ir_crash_loop`);
+ *    replaced by a looping slice of the sound that was actually playing, and
+ *    nothing else: the crash is one buffer, so it is one voice;
  *  • the synthesised keyboard click — replaced by the shorter of the two
  *    navigation clips, played at a low volume.
  *
@@ -588,49 +588,43 @@ function notePlaying(el: HTMLAudioElement, url: string, scheme: string) {
  * (it has no output path at all), and everything audible is a looping
  * `HTMLAudioElement` over a Blob URL.
  */
-/** The crash bed: the codec's stale buffer, the thump, the dying whine. */
-/** The crash bed: the codec's stale buffer, the thump, the dying whine. */
-const CRASH_BED = `${BASE}/sounds/default/ir_crash_loop.mp3`;
-
 /**
  * The buffer a stuck codec replays, in milliseconds.
  *
  * The chain is: a driver queues a few **periods** of a few milliseconds each
  * into a circular buffer, and the DMA walks that whole buffer. When the machine
- * stops, what repeats is therefore not one period but the **ring of periods**
- * that was queued behind the play pointer — which is why the accounts of the
- * sound disagree so much:
+ * stops, what repeats is that ring.
  *
- *   • "the last few milliseconds of audio data repeated infinitely" describes a
- *     buffer of a period or two: at 5 ms the repeat lands at 200 Hz and the ear
- *     hears a *pitch*. Measured on our own capture, a 5 ms ring is 99 % harmonic
- *     — that is a musical tone, not a machine fault, and it was the mistake in
- *     the previous build.
- *   • "the last part of the music repeated several times over 1–2 s", "the same
- *     sound a few dozen times", "like an electric razor" all describe a ring of
- *     tens of milliseconds: it repeats fast enough to buzz, slow enough that you
- *     still recognise the sound that is buzzing.
+ * The ring's length is the stutter rate, and the rate is what decides whether
+ * the result reads as a fault or as an effect:
  *
- * 90 ms — eighteen 5 ms periods, the chain a driver actually queues — puts the
- * repeat at ~11 Hz. It is measurably *not* a tone (0 % of the energy sits on
- * harmonics of the repeat rate) and it still reads as the fragment stuttering.
- * That is the model this build ships, picked by listening rather than by
- * matching one number in a table.
+ *   • a ring of tens of milliseconds repeats tens of times a second. It is
+ *     recognisable as the sound that was playing, but at 11 repeats a second a
+ *     chime reads as a slow, deliberate stutter — too musical, too slow.
+ *   • a ring of a few milliseconds repeats hundreds of times a second and
+ *     collapses into a *pitch*: measurably a tone, which must not ship.
+ *
+ * 20 ms — four of the driver's 5 ms periods — is the compromise the hardware
+ * actually implies and the ear reads as mechanical: **50 repeats a second**,
+ * fast enough to be a hard buzz rather than a rhythm, slow enough that the
+ * fragment the buzz is made of is still audible inside it. It also matches the
+ * shared "up to a few dozen times a second" description that the two rejected
+ * builds each missed in opposite directions.
  */
-const RING_MS = 90;
+const RING_MS = 20;
 /** The driver's period: the unit the ring is an exact multiple of. */
 const PERIOD_MS = 5;
 /**
  * How much of the repetition is written to the played file.
  *
- * The *ring* is what sets the buzz, but 90 ms is shorter than a media element
- * loops reliably without gapping on every pass. So the ring is tiled to two
- * seconds: the waveform is identical to what the DMA produces (it is periodic at
- * the ring either way), and the file loops twice a second instead of eleven
- * times. The tile is an exact whole number of rings, so the file's own loop
- * point is as continuous as every other seam.
+ * The *ring* sets the buzz, but a 20 ms file is shorter than a media element
+ * loops reliably without gapping on every pass. So the ring is tiled to a
+ * second: the waveform is identical to what the DMA produces (it is periodic at
+ * the ring either way), and the file loops once a second instead of fifty times.
+ * The tile is an exact whole number of rings, so the file's own loop point is as
+ * continuous as every other seam.
  */
-const TILE_MS = 2000;
+const TILE_MS = 1000;
 /**
  * The amplifier's gain, fixed because the machine is no longer setting it. The
  * rail is where it was, so a source that was loud clips and a quiet one does
@@ -639,8 +633,8 @@ const TILE_MS = 2000;
 const AMP_GAIN = 1.8;
 /**
  * The supply rail sags as the machine dies, across the length of the ring. In
- * the buffer that is a slow fade with a slight downward tilt; repeated, it is
- * what gives the buzz its grind instead of a flat tone.
+ * the buffer that is a slow fade with a slight tilt; repeated, it is what gives
+ * the buzz its grind instead of a flat tone.
  */
 const RAIL_DROOP = 0.55;
 /**
@@ -896,11 +890,13 @@ export function snapshotAudio(): NowPlaying | null {
 let crashArmed = false;
 export const isCrashing = () => crashArmed || crashVoices.length > 0;
 
-/** Warm the clips a bug check needs, so the stop screen is never silent. */
-export function warmCrashBuffer() {
-  if (typeof window === "undefined") return;
-  blobUrl(CRASH_BED) || fetchClip(CRASH_BED);
-}
+/**
+ * Kept for its callers. The stop screen has nothing to warm any more: the only
+ * thing it plays is the buffer captured at the instant of the crash, which is
+ * read from media that is already in memory. There is no stock clip to fetch,
+ * which is the point.
+ */
+export function warmCrashBuffer() {}
 
 /**
  * Start the stop-screen stutter.
@@ -927,7 +923,6 @@ export function startBlueScreenStutter(source?: NowPlaying | null) {
   /* Silence in, silence out: a machine that dies with no sound playing makes
      no sound, and inventing a crash noise here is exactly the old bug. */
   if (!source && !sources.length) { crashArmed = false; return; }
-  const hadForeign = sources.some((el) => !live.has(el));
   void captureBuffer().then((ring) => {
     /* the driver stops refilling the ring at the bug check, so every *source*
        goes quiet and only the ring is left repeating */
@@ -944,24 +939,13 @@ export function startBlueScreenStutter(source?: NowPlaying | null) {
     void el.play().catch(() => {});
     crashVoices.push(el);
     /*
-     * A ring cut from a *media* stream is the recognisable one — a fragment of
-     * a song or a video, which is what the buzz is famous for. A ring cut from
-     * a system sting is only a few tens of milliseconds of a very short clip,
-     * so it reads as a chatter; those get the bed under them, the way a real
-     * machine's blocked driver leaves the codec's own idle noise running.
+     * Only ever one voice. The stop screen used to lay a recorded "crash bed"
+     * under a ring captured from a system sting, which is *two unrelated sounds
+     * at once* — a chime looping over a separate thump and whine. A real
+     * machine has one buffer, so it makes one sound: the buffer. Whatever was
+     * playing is the only thing the crash can contain, and a sting is as valid
+     * a buffer as a song is.
      */
-    if (!hadForeign) {
-      const bed = new MediaAudio("");
-      const bedSrc = blobs.get(CRASH_BED) || blobUrl(CRASH_BED);
-      if (bedSrc) {
-        bed.src = bedSrc;
-        bed.setAttribute("data-w7src", CRASH_BED);
-        bed.loop = true;
-        bed.volume = 0.35;
-        void bed.play().catch(() => {});
-        crashVoices.push(bed);
-      }
-    }
   });
 }
 

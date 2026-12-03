@@ -8,6 +8,7 @@
  *
  *   node tests/pwa.test.mjs http://localhost:3000
  */
+const { readFile } = await import("node:fs/promises");
 const base = (process.argv[2] || "http://localhost:3000").replace(/\/$/, "");
 let failures = 0;
 const check = (name, ok, detail = "") => {
@@ -70,6 +71,33 @@ check("page linked to the manifest", /manifest\.webmanifest/.test(page.text));
 check("page has a theme-color", /name="theme-color"/i.test(page.text));
 check("page declares apple-mobile-web-app-capable", /apple-mobile-web-app-capable/i.test(page.text));
 check("page has an apple touch icon", /apple-touch-icon/.test(page.text));
+
+/*
+ * --- the install entry point
+ *
+ * The manifest being valid is not the same as the app being installable from
+ * the UI. The Start menu used to render "Install this PC" only when the browser
+ * had already fired `beforeinstallprompt`, so a perfectly installable app showed
+ * no install entry at all — Chrome withholds that event until it has seen enough
+ * engagement, and never fires it in a frame. The entry is now always offered and
+ * explains which case it is, so "install" is never invisible.
+ */
+const pwaSrc = await readFile(new URL("../src/win7/pwa.ts", import.meta.url), "utf8");
+const menuSrc = await readFile(new URL("../src/win7/StartMenu.tsx", import.meta.url), "utf8");
+check(
+  "the install entry is offered even when no prompt has fired",
+  /!isStandalone\(\) && place\(/.test(menuSrc) &&
+    !/\{canInstall && place\(/.test(menuSrc)
+);
+check(
+  "an install that the browser declines explains why",
+  /export type InstallBlocker/.test(pwaSrc) &&
+    /export function installBlocker\(\): InstallBlocker/.test(pwaSrc) &&
+    /"framed"/.test(pwaSrc) &&
+    /window\.self !== window\.top/.test(pwaSrc) &&
+    /export function installHint\(\): string/.test(pwaSrc) &&
+    /installHint\(\)/.test(menuSrc)
+);
 
 console.log(failures ? `\n${failures} check(s) failed` : "\nall checks passed");
 process.exit(failures ? 1 : 0);

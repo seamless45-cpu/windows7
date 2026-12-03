@@ -192,7 +192,7 @@ export function BlueScreenOfDeath() {
      with four parameters, the failing module with its base address and date
      stamp, and then the dump progress. Nothing is truncated — the screen is
      exactly as tall as the text it prints. */
-  const [, setPhase] = useState<"collect" | "dump">("collect");
+  const [phase, setPhase] = useState<"collect" | "dump">("collect");
   const [pct, setPct] = useState(0);
   useEffect(() => {
     // The crash already froze the buffer in `bugCheck()` — before the store
@@ -203,10 +203,23 @@ export function BlueScreenOfDeath() {
     if (!isCrashing()) startBlueScreenStutter();
     return () => stopBlueScreenStutter();
   }, []);
+  /*
+   * The real sequence, at the real speed. Windows 7 desktop builds show a
+   * progress counter that climbs to 100 over several tens of seconds; the
+   * simulator used to jump 4% every 55 ms, so the whole dump finished in under
+   * a second and a half and read as a fake progress bar rather than as a machine
+   * dying. This is a stopping screen, not an animation: the counter is slow, and
+   * the dump lines appear one at a time behind it.
+   *
+   * It is one interval and one timeout — no `requestAnimationFrame`, no layout
+   * thrash, nothing that costs frames while the machine is "frozen".
+   */
   useEffect(() => {
     if (!writeDump) return;
-    const a = setTimeout(() => setPhase("dump"), 900);
-    const iv = setInterval(() => setPct((n) => (n >= 100 ? 100 : n + 4)), 55);
+    const a = setTimeout(() => setPhase("dump"), 1200);
+    /* ~1% every 160 ms: about sixteen seconds to 100, which is the order of
+       magnitude of a real memory dump on a desktop */
+    const iv = setInterval(() => setPct((n) => (n >= 100 ? 100 : n + 1)), 160);
     return () => { clearTimeout(a); clearInterval(iv); };
   }, [writeDump]);
   if (!crash) return null;
@@ -218,9 +231,12 @@ export function BlueScreenOfDeath() {
     <div className="bsod" onClick={() => reboot()} title="Click to restart">
       {/* the same block the screen saver and the simulator print */}
       <div className="bsod-inner-frame">
-        <StopScreen stop={crash.stop} driver={crash.driver} params={crash.params} pct={pct} showDump={writeDump} />
-        {showCount && (
+        <StopScreen stop={crash.stop} driver={crash.driver} params={crash.params} pct={pct} showDump={writeDump && phase === "dump"} />
+        {showCount && writeDump && pct >= 100 && (
           <p className="bsod-count">Your machine will restart in <Countdown /> seconds. Dump size: {dumpMb} MB of {mem} MB.</p>
+        )}
+        {showCount && !writeDump && (
+          <p className="bsod-count">Your machine will restart in <Countdown /> seconds.</p>
         )}
       </div>
     </div>

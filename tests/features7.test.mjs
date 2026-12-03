@@ -186,14 +186,17 @@ check("the stop screen uses Lucida Console on the 640 px canvas", /Lucida Consol
 // the crash sound: the audio device loops its last buffer, or the PC speaker beeps
 const snd = await src("src/win7/sound.ts");
 // The stutter is the captured DMA ring of whatever was audible — including
-// media the shell does not own — looped as one element, with the real crash bed
-// under it only when the ring came from a short system sting.
+// media the shell does not own — looped as one element and nothing else. The
+// recorded crash bed that used to run underneath it is gone: two unrelated
+// sounds at once is what made a bug check sound like an effect.
 check(
   "the crash sound is a captured DMA ring, not a stock effect",
   /export function startBlueScreenStutter/.test(snd) &&
     /export async function captureBuffer/.test(snd) &&
     /querySelectorAll\("audio,video"\)/.test(snd) &&
-    /ir_crash_loop\.mp3/.test(snd) &&
+    /* no stock crash clip: the only thing the stop screen can play is the
+       buffer it captured, so one voice and nothing recorded */
+    !/ir_crash_loop\.mp3/.test(snd) &&
     !/BUZZ_HZ|STUCK_MS/.test(snd) &&
     !/createOscillator|createGain/.test(snd)
 );

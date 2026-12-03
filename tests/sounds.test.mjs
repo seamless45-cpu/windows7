@@ -198,7 +198,7 @@ check(
 );
 check(
   "the captured ring is the DMA window: period-aligned, sample-exact, loopable",
-  /const RING_MS = 90;/.test(soundTs) &&
+  /const RING_MS = 20;/.test(soundTs) &&
     /const PERIOD_MS = 5;/.test(soundTs) &&
     /function ringFrames\(rate: number\): number/.test(soundTs) &&
     /return period \* periods;/.test(soundTs) &&
@@ -222,13 +222,12 @@ check(
  */
 const repeatHz = (ms) => 1000 / ms;
 check(
-  "the ring stutters at ~11 Hz rather than ringing at a pitch",
-  Math.round(repeatHz(90)) === 11 &&
-    repeatHz(90) < 20 &&
-    repeatHz(90) > 5 &&
-    /const RING_MS = 90;/.test(soundTs) &&
-    !/const PERIOD_MS = 5;\s*\/\*\* What the fragment repeats at/.test(soundTs),
-  `${repeatHz(90).toFixed(1)} Hz`
+  "the ring is fast enough to buzz, not a beat you can count",
+  repeatHz(20) === 50 &&
+    repeatHz(20) > 25 &&
+    repeatHz(20) < 80 &&
+    /const RING_MS = 20;/.test(soundTs),
+  `${repeatHz(20).toFixed(0)} stutters/s`
 );
 check(
   "the ring is an exact whole number of the driver's periods",
@@ -237,10 +236,10 @@ check(
 );
 check(
   "the played file is the ring tiled, so a media element's loop is stable",
-  /const TILE_MS = 2000;/.test(soundTs) &&
+  /const TILE_MS = 1000;/.test(soundTs) &&
     /const reps = Math\.max\(1, Math\.round\(\(\(TILE_MS \/ 1000\) \* rate\) \/ n\)\);/.test(soundTs) &&
     /tiled\.set\(acc, r \* n\);/.test(soundTs),
-  "a 90 ms file cannot be looped by the media pipeline without gapping"
+  "a 20 ms file cannot be looped by the media pipeline without gapping"
 );
 check(
   "the hardware's artifacts are in the buffer, not layered under it",
@@ -287,9 +286,22 @@ check(
     /fr > 840\) & \(fr < 960\)/.test(bedRecipe),
   `${bedBytes} bytes`
 );
+/*
+ * The crash is one buffer, so it is one voice.
+ *
+ * The stop screen used to loop the captured ring *and* a recorded crash bed
+ * under it whenever the ring came from a short system sting — two unrelated
+ * sounds playing at once, which is what made a bug check sound like a sound
+ * effect rather than like a machine. A real machine has nothing else to play.
+ */
 check(
-  "the bed sits under the ring, never over it",
-  /bed\.volume = 0\.35;/.test(soundTs) && /el\.volume = 0\.85;/.test(soundTs)
+  "the crash is one voice: no bed, no second sound layered in",
+  /el\.volume = 0\.85;/.test(soundTs) &&
+    !/const CRASH_BED/.test(soundTs) &&
+    !/ir_crash_loop/.test(soundTs) &&
+    !/new MediaAudio\(""\)[\s\S]{0,80}bed/.test(soundTs) &&
+    /* exactly one element is created and pushed in the crash path */
+    (soundTs.match(/crashVoices\.push\(el\);/g) || []).length === 1
 );
 const storeSrc2 = await readFile(path.join(root, "src/win7/store.ts"), "utf8");
 check(
@@ -313,7 +325,7 @@ check(
   /if \(snd\.muted\) \{ crashArmed = false; return; \}/.test(soundTs) &&
     !/level\(\{ vol: [\d.]+ \}, src\.scheme\)/.test(soundTs) &&
     /el\.volume = 0\.85;/.test(soundTs) &&
-    /bed\.volume = 0\.35;/.test(soundTs)
+    !/const CRASH_BED/.test(soundTs)
 );
 
 /* ------------------------------------------- Speech Recognition events wired */
