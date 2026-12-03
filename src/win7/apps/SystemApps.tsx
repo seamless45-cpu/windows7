@@ -224,7 +224,7 @@ export function Cmd({ win }: { win: Win }) {
     booted.current = true;
     setWin(win.id, { title: `C:\\Windows\\system32\\cmd.exe - ${start.boot}` });
     run(start.boot);
-  }); // eslint-disable-line react-hooks/exhaustive-deps
+  });  
 
   return (
     <div className="cmdwin" style={{ background: bg, color: fg }} onClick={() => inp.current?.focus()} onContextMenu={menu} ref={box} data-cols={size.cols} data-lines={size.lines}>
@@ -317,18 +317,24 @@ export function TaskManager({ win }: { win: Win }) {
   const s = useStore((st) => st.settings);
   const [tab, setTab] = useState(() => lsGet("win7.tm.tab", "Applications"));
   const [sel, setSel] = useState<string | null>(null);
-  const [tick, setTick] = useState(0);
-  const cpu = useRef<number[]>(Array(60).fill(3));
-  const mem = useRef<number[]>(Array(60).fill(40));
-  const net = useRef<number[]>(Array(60).fill(1));
+  /* Seconds since Task Manager was opened. Held in state rather than read from
+     performance.now() during render: a clock read in render is an impure call,
+     and it would make the Up Time cell disagree with itself between passes. */
+  const [uptime, setUptime] = useState(0);
+  /* The three history traces are drawn during render, so they are state — not
+     refs. A ref read in render is invisible to React's bookkeeping and, with the
+     compiler's assumptions, can be stale in the paint it was meant to drive. */
+  const [cpu, setCpu] = useState<number[]>(() => Array(60).fill(3));
+  const [mem, setMem] = useState<number[]>(() => Array(60).fill(40));
+  const [net, setNet] = useState<number[]>(() => Array(60).fill(1));
   useEffect(() => {
     const i = setInterval(() => {
       const wc = getState().windows.length;
-      const last = cpu.current[59];
-      cpu.current = [...cpu.current.slice(1), Math.max(1, Math.min(98, last + (Math.random() - 0.5) * 14 + (wc > 4 ? 0.5 : -0.2)))];
-      mem.current = [...mem.current.slice(1), Math.min(90, 34 + wc * 2.2 + Math.random() * 2)];
-      net.current = [...net.current.slice(1), Math.max(0, Math.min(100, net.current[59] + (Math.random() - 0.5) * 18))];
-      setTick((t) => t + 1);
+      const jitter = () => (Math.random() - 0.5) * 14;
+      setCpu((prev) => [...prev.slice(1), Math.max(1, Math.min(98, prev[59] + jitter() + (wc > 4 ? 0.5 : -0.2)))]);
+      setMem((prev) => [...prev.slice(1), Math.min(90, 34 + wc * 2.2 + Math.random() * 2)]);
+      setNet((prev) => [...prev.slice(1), Math.max(0, Math.min(100, prev[59] + (Math.random() - 0.5) * 18))]);
+      setUptime((t) => t + 1);
     }, 1000);
     return () => clearInterval(i);
   }, []);
@@ -351,10 +357,10 @@ export function TaskManager({ win }: { win: Win }) {
       { name: "taskmgr.exe", user: s.currentUser, mem: 6200, id: "tm", wins: [] as Win[], why: "Task Manager itself" },
     ];
   }, [apps.length, s.currentUser]); // eslint-disable-line react-hooks/exhaustive-deps
-  const c = Math.round(cpu.current[59]);
-  const m = Math.round(mem.current[59]);
+  const c = Math.round(cpu[59]);
+  const m = Math.round(mem[59]);
   const total = ((navigator as unknown as { deviceMemory?: number }).deviceMemory || 8) * 1024;
-  void tick;
+  const tick = uptime;
   const endTask = () => { const w = apps.find((x) => x.id === sel); if (w) closeWin(w.id, true); setSel(null); };
   const endProc = () => {
     const p = procs.find((x) => x.id === sel);
@@ -393,7 +399,7 @@ export function TaskManager({ win }: { win: Win }) {
   const menus = [
     { label: "File", items: (): MenuItem[] => [{ label: "New Task (Run...)", onClick: () => openApp("run") }, { sep: true }, { label: "Exit Task Manager", onClick: () => closeWin(win.id) }] },
     { label: "Options", items: (): MenuItem[] => [{ label: "Always On Top", checked: true }, { label: "Minimize On Use" }] },
-    { label: "View", items: (): MenuItem[] => [{ label: "Refresh Now", onClick: () => setTick((t) => t + 1) }, { label: "Update Speed", sub: [{ label: "High", radio: true }, { label: "Normal", radio: true, checked: true }, { label: "Low", radio: true }] }] },
+    { label: "View", items: (): MenuItem[] => [{ label: "Refresh Now", onClick: () => setUptime((t) => t + 1) }, { label: "Update Speed", sub: [{ label: "High", radio: true }, { label: "Normal", radio: true, checked: true }, { label: "Low", radio: true }] }] },
     { label: "Help", items: (): MenuItem[] => [{ label: "Task Manager Help", onClick: () => openApp("help") }, { label: "About Windows", onClick: () => openApp("winver") }] },
   ];
   return (
@@ -429,22 +435,22 @@ export function TaskManager({ win }: { win: Win }) {
         )}
         {tab === "Performance" && (
           <div className="tm-perf">
-            <div className="tm-row"><div className="tm-meter"><div className="tm-bar"><i style={{ height: c + "%" }} /></div><span>{c} %</span></div><div style={{ flex: 1 }}><div className="tm-lab">CPU Usage History</div><Graph data={cpu.current} /></div></div>
-            <div className="tm-row"><div className="tm-meter"><div className="tm-bar"><i style={{ height: m + "%" }} /></div><span>{Math.round((total * m) / 100)} MB</span></div><div style={{ flex: 1 }}><div className="tm-lab">Physical Memory Usage History</div><Graph data={mem.current} color="#ffd24c" /></div></div>
+            <div className="tm-row"><div className="tm-meter"><div className="tm-bar"><i style={{ height: c + "%" }} /></div><span>{c} %</span></div><div style={{ flex: 1 }}><div className="tm-lab">CPU Usage History</div><Graph data={cpu} /></div></div>
+            <div className="tm-row"><div className="tm-meter"><div className="tm-bar"><i style={{ height: m + "%" }} /></div><span>{Math.round((total * m) / 100)} MB</span></div><div style={{ flex: 1 }}><div className="tm-lab">Physical Memory Usage History</div><Graph data={mem} color="#ffd24c" /></div></div>
             <table className="tm-stats"><tbody>
               <tr><td>Physical Memory (MB)</td><td /><td>System</td><td /></tr>
               <tr><td>Total</td><td>{total}</td><td>Handles</td><td>{(14000 + apps.length * 220 + (tick % 9) * 3).toLocaleString()}</td></tr>
               <tr><td>Cached</td><td>{Math.round(total * 0.32)}</td><td>Threads</td><td>{620 + apps.length * 9}</td></tr>
               <tr><td>Available</td><td>{Math.round((total * (100 - m)) / 100)}</td><td>Processes</td><td>{procs.length}</td></tr>
-              <tr><td>Free</td><td>{Math.round((total * (100 - m)) / 200)}</td><td>Up Time</td><td>0:{String(Math.floor(performance.now() / 3600000)).padStart(2, "0")}:{String(Math.floor(performance.now() / 60000) % 60).padStart(2, "0")}:{String(Math.floor(performance.now() / 1000) % 60).padStart(2, "0")}</td></tr>
+              <tr><td>Free</td><td>{Math.round((total * (100 - m)) / 200)}</td><td>Up Time</td><td>0:{String(Math.floor(uptime / 3600)).padStart(2, "0")}:{String(Math.floor(uptime / 60) % 60).padStart(2, "0")}:{String(uptime % 60).padStart(2, "0")}</td></tr>
             </tbody></table>
           </div>
         )}
         {tab === "Networking" && (
           <div className="tm-perf">
             <div className="tm-lab">Local Area Connection</div>
-            <Graph data={net.current} color="#4cc8ff" />
-            <table className="tm-list"><thead><tr><th>Adapter Name</th><th>Network Utilization</th><th>Link Speed</th><th>State</th></tr></thead><tbody><tr><td>Local Area Connection</td><td>{s.defaults.net === "off" ? "0 %" : net.current[59].toFixed(2) + " %"}</td><td>1 Gbps</td><td>{s.defaults.net === "off" ? "Disconnected" : "Connected"}</td></tr></tbody></table>
+            <Graph data={net} color="#4cc8ff" />
+            <table className="tm-list"><thead><tr><th>Adapter Name</th><th>Network Utilization</th><th>Link Speed</th><th>State</th></tr></thead><tbody><tr><td>Local Area Connection</td><td>{s.defaults.net === "off" ? "0 %" : net[59].toFixed(2) + " %"}</td><td>1 Gbps</td><td>{s.defaults.net === "off" ? "Disconnected" : "Connected"}</td></tr></tbody></table>
           </div>
         )}
         {tab === "Users" && (
@@ -675,6 +681,23 @@ export function SnippingTool({ win }: { win: Win }) {
 /* ============================================================ Minesweeper */
 const LEVELS = { Beginner: [9, 9, 10], Intermediate: [16, 16, 40], Expert: [30, 16, 99] } as const;
 type Cell = { m: boolean; o: boolean; f: boolean; n: number };
+
+/**
+ * Place the mines on the first click, never on the starting cell or its
+ * neighbours — Windows 7's beginner-friendly rule. It lives at module scope on
+ * purpose: it is the one part of the game that is allowed to be random, and it
+ * must only ever run from a click handler, never while the board is drawing.
+ */
+function placeMines(cs: Cell[], mines: number, skip: number, near: (i: number) => number[]) {
+  const banned = new Set([skip, ...near(skip)]);
+  const free = cs.map((_, i) => i).filter((i) => !banned.has(i));
+  for (let n = 0; n < mines && free.length; n++) {
+    const pick = Math.floor(Math.random() * free.length);
+    cs[free[pick]].m = true;
+    free.splice(pick, 1);
+  }
+  cs.forEach((c, k) => (c.n = near(k).filter((j) => cs[j].m).length));
+}
 export function Minesweeper({ win }: { win: Win }) {
   const [lvl, setLvl] = useState<keyof typeof LEVELS>("Beginner");
   const [[cols, rows, mines]] = [LEVELS[lvl]];
@@ -683,21 +706,30 @@ export function Minesweeper({ win }: { win: Win }) {
   const [state, setState2] = useState<"ready" | "play" | "won" | "lost">("ready");
   const [time, setTime] = useState(0);
   const [down, setDown] = useState(false);
-  const reset = (l = lvl) => { const [c, r] = LEVELS[l]; setCells(Array.from({ length: c * r }, () => ({ m: false, o: false, f: false, n: 0 }))); setState2("ready"); setTime(0); };
-  useEffect(() => { setWin(win.id, { w: cols * 24 + 34, h: rows * 24 + 130 }); reset(lvl); }, [lvl]); // eslint-disable-line react-hooks/exhaustive-deps
+  /* A new game starts when the level changes: the board is derived from the
+     level inside `reset`, so choosing a level is an ordinary event handler and
+     no effect has to set state to keep the two in step. */
+  const reset = (l = lvl) => {
+    const [c, r] = LEVELS[l];
+    setLvl(l);
+    setCells(Array.from({ length: c * r }, () => ({ m: false, o: false, f: false, n: 0 })));
+    setState2("ready");
+    setTime(0);
+    setWin(win.id, { w: c * 24 + 34, h: r * 24 + 130 });
+  };
   useEffect(() => {
     if (state !== "play") return;
     const i = setInterval(() => setTime((t) => Math.min(999, t + 1)), 1000);
     return () => clearInterval(i);
   }, [state]);
   const nb = (i: number) => { const x = i % cols, y = Math.floor(i / cols); const o: number[] = []; for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { if (!dx && !dy) continue; const nx = x + dx, ny = y + dy; if (nx >= 0 && ny >= 0 && nx < cols && ny < rows) o.push(ny * cols + nx); } return o; };
-  const open = (i: number) => {
+  /* Opening a cell is a click, never a render — the mines are placed here, and
+     placing them during render would make each repaint a different board. */
+  const play = (i: number) => {
     if (state === "won" || state === "lost" || cells[i].f || cells[i].o) return;
     let cs = cells.map((c) => ({ ...c }));
     if (state === "ready") {
-      let placed = 0;
-      while (placed < mines) { const k = Math.floor(Math.random() * cs.length); if (!cs[k].m && k !== i && !nb(i).includes(k)) { cs[k].m = true; placed++; } }
-      cs.forEach((c, k) => (c.n = nb(k).filter((j) => cs[j].m).length));
+      placeMines(cs, mines, i, nb);
       setState2("play");
     }
     if (cs[i].m) { cs.forEach((c) => { if (c.m) c.o = true; }); setCells(cs); setState2("lost"); return; }
@@ -709,7 +741,7 @@ export function Minesweeper({ win }: { win: Win }) {
   const flag = (e: React.MouseEvent, i: number) => { e.preventDefault(); if (state === "won" || state === "lost" || cells[i].o) return; setCells(cells.map((c, k) => (k === i ? { ...c, f: !c.f } : c))); };
   const left = mines - cells.filter((c) => c.f).length;
   const led = (n: number) => String(Math.max(-99, Math.min(999, n))).padStart(3, "0");
-  const menus = [{ label: "Game", items: (): MenuItem[] => [{ label: "New", shortcut: "F2", onClick: () => reset() }, { sep: true }, ...(Object.keys(LEVELS) as (keyof typeof LEVELS)[]).map((k) => ({ label: k, checked: lvl === k, radio: true, onClick: () => setLvl(k) })), { sep: true }, { label: "Exit", onClick: () => closeWin(win.id) }] }, { label: "Help", items: (): MenuItem[] => [{ label: "Help", onClick: () => openApp("help") }] }];
+  const menus = [{ label: "Game", items: (): MenuItem[] => [{ label: "New", shortcut: "F2", onClick: () => reset() }, { sep: true }, ...(Object.keys(LEVELS) as (keyof typeof LEVELS)[]).map((k) => ({ label: k, checked: lvl === k, radio: true, onClick: () => reset(k) })), { sep: true }, { label: "Exit", onClick: () => closeWin(win.id) }] }, { label: "Help", items: (): MenuItem[] => [{ label: "Help", onClick: () => openApp("help") }] }];
   const colors = ["", "#0000ff", "#008000", "#ff0000", "#000080", "#800000", "#008080", "#000", "#808080"];
   return (
     <div className="mines" onKeyDown={(e) => e.key === "F2" && reset()} tabIndex={0}>
@@ -721,7 +753,7 @@ export function Minesweeper({ win }: { win: Win }) {
             <div
               key={i}
               className={"mc" + (c.o ? " open" : "") + (c.o && c.m ? " mine" : "") + (!c.o && c.f ? " flag" : "")}
-              onClick={() => open(i)}
+              onClick={() => play(i)}
               onContextMenu={(e) => flag(e, i)}
               style={{ color: colors[c.n] }}
             >

@@ -58,10 +58,10 @@ export function Desktop() {
   };
   void screen;
 
-  // clear selection of vanished items
-  useEffect(() => {
-    setSel((s) => s.filter((k) => items.some((i) => i.key === k)));
-  }, [items]);
+  /* A selected key whose item has gone (deleted, renamed) is simply not
+     selected any more — derived at read time instead of pruned by an effect,
+     which would re-render the whole desktop every time the item list changed. */
+  const isSelected = (k: string) => sel.includes(k) && items.some((i) => i.key === k);
 
   const openItem = (it: Item) => {
     if (it.id) return openNode(it.id);
@@ -391,7 +391,7 @@ export function Desktop() {
       {settings.showIcons &&
         items.map((it, i) => {
           const p = posOf(it, i);
-          const selected = sel.includes(it.key);
+          const selected = isSelected(it.key);
           const cut = clip?.mode === "cut" && it.id && clip.ids.includes(it.id);
           return (
             <div

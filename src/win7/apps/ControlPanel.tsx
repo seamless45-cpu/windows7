@@ -168,18 +168,23 @@ function WUpdate() {
   const [st, setSt] = useState<"idle" | "checking" | "found" | "installing" | "done">("idle");
   const [v, setV] = useState(0);
   const history = lsGet<string[]>("win7.wuhist", ["Security Update for Windows 7 (KB2813347) — Successful", "Update for Internet Explorer 8 (KB2598845) — Successful"]);
+  /* The install completes in the tick that fills the bar: the record is written
+     and the page advances there, so nothing has to watch for the number hitting
+     a hundred in a second effect. */
   useEffect(() => {
     if (st !== "installing") return;
-    const i = setInterval(() => setV((x) => { if (x >= 100) { clearInterval(i); return x; } return x + 6; }), 250);
+    const i = setInterval(() => setV((x) => {
+      const next = Math.min(100, x + 6);
+      if (next >= 100) {
+        clearInterval(i);
+        setSt("done");
+        lsSet("win7.wuhist", ["Windows 7 Service Pack 1 (KB976932) — Successful", "Security Update for Windows 7 (KB3000483) — Successful", ...history]);
+        notify({ title: "Windows Update", text: "Updates were installed. Restart your computer to finish.", icon: "info" });
+      }
+      return next;
+    }), 250);
     return () => clearInterval(i);
-  }, [st]);
-  useEffect(() => {
-    if (v >= 100 && st === "installing") {
-      setSt("done");
-      lsSet("win7.wuhist", ["Windows 7 Service Pack 1 (KB976932) — Successful", "Security Update for Windows 7 (KB3000483) — Successful", ...history]);
-      notify({ title: "Windows Update", text: "Updates were installed. Restart your computer to finish.", icon: "info" });
-    }
-  }, [v, st]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [st, history]);
   return (
     <div>
       <Head title="Windows Update" desc="Download and install updates to keep your computer secure." />
@@ -503,15 +508,16 @@ function Wallpaper() {
   const s = useStore((st) => st.settings);
   const fs = useStore((st) => st.fs);
   const pics = children("pics", fs).filter((n) => n.type === "file" && n.content?.startsWith("data:image"));
-  const [media, setMedia] = useState<MediaMeta[]>([]);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const [drag, setDrag] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
 
+  /* The media library is read straight from the store on first paint, and then
+     re-read whenever the shell says it changed. */
+  const [media, setMedia] = useState(() => listMedia());
   const refresh = useCallback(() => setMedia(listMedia()), []);
   useEffect(() => {
-    refresh();
     const on = () => refresh();
     window.addEventListener("win7-media-changed", on);
     return () => window.removeEventListener("win7-media-changed", on);
@@ -1563,14 +1569,23 @@ export function ControlPanel({ win }: { win: Win }) {
     setHi(h.length - 1);
     setQ("");
   };
-  useEffect(() => {
-    const p = win.props.page || "home";
-    if (win.props.nonce && p !== hist[hi]) {
-      const h = [...hist.slice(0, hi + 1), p];
+  /*
+   * Opening Control Panel again on a different page (the taskbar's "More power
+   * options", a tray link) bumps `nonce` on the running window. The history is
+   * adjusted while rendering the new props, which is the pattern React documents
+   * for state that follows a prop — an effect would paint the old page first and
+   * then jump.
+   */
+  const [nonce, setNonce] = useState(win.props.nonce);
+  if (win.props.nonce !== nonce) {
+    setNonce(win.props.nonce);
+    const target = win.props.page || "home";
+    if (win.props.nonce && target !== hist[hi]) {
+      const h = [...hist.slice(0, hi + 1), target];
       setHist(h);
       setHi(h.length - 1);
     }
-  }, [win.props.nonce]); // eslint-disable-line react-hooks/exhaustive-deps
+  }
   const cat = CATS.find((c) => c.id === page);
   const def = PAGES[page];
   const title = page === "home" ? "Control Panel" : cat ? cat.title : def?.title || "Control Panel";

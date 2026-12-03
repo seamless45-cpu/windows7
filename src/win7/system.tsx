@@ -441,10 +441,13 @@ function WinThumb({ win, selected, onSelect, onPeekStart, onPeekEnd }: { win: Wi
 export function AltTab() {
   const a = useStore((s) => s.altTab);
   const windows = useStore((s) => s.windows);
+  /* Hooks come before the early return: AltTab renders on every alt-tab, and a
+     hook that is skipped on the null pass changes the hook order between
+     renders, which React rejects as soon as the switcher opens twice. */
+  const [peekWinId, setPeekWinId] = useState<string | null>(null);
   if (!a) return null;
   const list = a.ids.map((id) => windows.find((w) => w.id === id)).filter(Boolean);
   const cur = list[a.idx % Math.max(1, list.length)];
-  const [peekWinId, setPeekWinId] = useState<string | null>(null);
 
   const select = (id: string) => {
     setState({ altTab: null, peek: null });

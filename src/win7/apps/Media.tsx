@@ -23,9 +23,24 @@ export function MediaPlayer({ win }: { win: Win }) {
   const [view2, setView2] = useState<"library" | "now">("library");
   const [section, setSection] = useState<"music" | "videos" | "pictures" | "playlists">("music");
   const [extra, setExtra] = useState<Track[]>([]);
-  const [queue, setQueue] = useState<Track[]>([]);
-  const [cur, setCur] = useState(-1);
-  const [playing, setPlaying] = useState(false);
+  /* What the player opened with. A file or "play all" from the library is
+     decided in the initialiser, so the playlist is right on the first paint and
+     nothing has to be corrected from an effect afterwards. */
+  const launched = win.props as { file?: string; playAll?: string };
+  const opening = (): { queue: Track[]; cur: number } => {
+    const p = launched;
+    if (p.file && fs[p.file]) return { queue: [trackOf(fs[p.file])], cur: 0 };
+    if (p.playAll) {
+      const list = p.playAll === "vids"
+        ? children("vids", fs).filter((n) => VIDEO_EXT.includes(extOf(n.name))).map(trackOf).concat(extra.filter((t) => t.kind === "video"))
+        : children("music", fs).filter((n) => AUDIO_EXT.includes(extOf(n.name))).map(trackOf).concat(extra.filter((t) => t.kind === "audio"));
+      return { queue: list, cur: list.length ? 0 : -1 };
+    }
+    return { queue: [], cur: -1 };
+  };
+  const [queue, setQueue] = useState<Track[]>(() => opening().queue);
+  const [cur, setCur] = useState(() => opening().cur);
+  const [playing, setPlaying] = useState(() => opening().cur >= 0);
   const [elapsed, setElapsed] = useState(0);
   const [vol, setVol] = useState(70);
   const [mute, setMute] = useState(false);
@@ -38,8 +53,10 @@ export function MediaPlayer({ win }: { win: Win }) {
   const aud = useRef<HTMLAudioElement | null>(null);
   const vid = useRef<HTMLVideoElement>(null);
   const cvs = useRef<HTMLCanvasElement>(null);
-  const volRef = useRef(vol);
-  volRef.current = mute ? 0 : vol;
+  /* The real length of the loaded clip, once the element knows it. */
+  const [liveDur, setLiveDur] = useState(0);
+  /* The volume the audio elements should be using. Read from effects and event
+     handlers only, so it is written in one instead of during render. */
 
   const music = children("music", fs).filter((n) => AUDIO_EXT.includes(extOf(n.name))).map(trackOf).concat(extra.filter((t) => t.kind === "audio"));
   const videos = children("vids", fs).filter((n) => VIDEO_EXT.includes(extOf(n.name))).map(trackOf).concat(extra.filter((t) => t.kind === "video"));
@@ -56,16 +73,6 @@ export function MediaPlayer({ win }: { win: Win }) {
     setNonce((n) => n + 1);
     setView2("now");
   };
-  useEffect(() => {
-    const p = win.props;
-    if (p.file && fs[p.file]) {
-      const t = trackOf(fs[p.file]);
-      play([t], 0);
-    } else if (p.playAll) {
-      const l = p.playAll === "vids" ? videos : music;
-      play(l, 0);
-    }
-  }, [win.props]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const next = (auto = false) => {
     if (!queue.length) return;
@@ -101,8 +108,11 @@ export function MediaPlayer({ win }: { win: Win }) {
       if (a) {
         a.src = track.src;
         a.currentTime = el.current;
-        a.volume = Math.min(1, (volRef.current / 100) * (snd.muted ? 0 : snd.vol * 1.4 + 0.1));
+        a.volume = Math.min(1, ((mute ? 0 : vol) / 100) * (snd.muted ? 0 : snd.vol * 1.4 + 0.1));
         a.onended = () => next(true);
+        const onMeta = () => setLiveDur(Number.isFinite(a!.duration) ? a!.duration : 0);
+        a.addEventListener("loadedmetadata", onMeta);
+        if (a.readyState >= 1) onMeta();
         a.play().catch(() => {});
       }
     } else {
@@ -115,7 +125,7 @@ export function MediaPlayer({ win }: { win: Win }) {
       a = aud.current ||= new Audio(`${process.env.NEXT_PUBLIC_BASE_PATH || ""}/sounds/default/chimes-ringout.mp3`);
       a.loop = true;
       a.currentTime = 0;
-      a.volume = Math.min(1, (volRef.current / 100) * (snd.muted ? 0 : snd.vol * 1.4 + 0.1));
+      a.volume = Math.min(1, ((mute ? 0 : vol) / 100) * (snd.muted ? 0 : snd.vol * 1.4 + 0.1));
       a.play().catch(() => {});
     }
     const prog = setInterval(() => {
@@ -133,8 +143,8 @@ export function MediaPlayer({ win }: { win: Win }) {
 
   useEffect(() => {
     const a = aud.current;
-    if (a) a.volume = Math.min(1, (volRef.current / 100) * (snd.muted ? 0 : snd.vol * 1.4 + 0.1));
-    if (vid.current) vid.current.volume = Math.min(1, volRef.current / 100);
+    if (a) a.volume = Math.min(1, ((mute ? 0 : vol) / 100) * (snd.muted ? 0 : snd.vol * 1.4 + 0.1));
+    if (vid.current) vid.current.volume = Math.min(1, (mute ? 0 : vol) / 100);
   }, [vol, mute]);
   useEffect(() => () => { aud.current?.pause(); }, []);
 
@@ -200,7 +210,10 @@ export function MediaPlayer({ win }: { win: Win }) {
   const stop = () => { setPlaying(false); el.current = 0; setElapsed(0); };
   const seek = (v: number) => { el.current = v; setElapsed(v); setNonce((n) => n + 1); };
   const list = section === "videos" ? videos : music;
-  const dur = track ? (track.src.startsWith("data:") || track.src.startsWith("blob:") ? (aud.current?.duration && isFinite(aud.current.duration) ? aud.current.duration : vid.current?.duration && isFinite(vid.current.duration) ? vid.current.duration : track.len) : track.len) : 0;
+  /* Duration comes from the element once its metadata arrives, which is a fact
+     about the outside world — so it is mirrored into state by an effect rather
+     than read out of a ref while rendering. */
+  const dur = track ? (track.src.startsWith("data:") || track.src.startsWith("blob:") ? (liveDur || track.len) : track.len) : 0;
 
   return (
     <div className="wmp" tabIndex={0} onKeyDown={(e) => { if (e.key === " ") { e.preventDefault(); toggle(); } }}>
@@ -345,19 +358,25 @@ export function DvdMaker({ win }: { win: Win }) {
   const [style, setStyle] = useState(STYLES[0]);
   const [title, setTitle] = useState("My DVD " + new Date().toLocaleDateString());
   const [burn, setBurn] = useState(0);
-  const [phase, setPhase] = useState("");
+  /* The burn advances on its own clock, and finishes here — writing the image
+     and advancing the wizard from the same tick that reached 100 %, rather than
+     from an effect that would also re-run if the title changed. */
   useEffect(() => {
     if (step !== 3) return;
-    const i = setInterval(() => setBurn((b) => Math.min(100, b + 1.8)), 120);
+    const i = setInterval(() => setBurn((b) => {
+      const nextB = Math.min(100, b + 1.8);
+      if (nextB >= 100) {
+        clearInterval(i);
+        mkfile("vids", title.replace(/[\\/:*?"<>|]/g, "") + ".iso", "", 4.2e9);
+        setStep(4);
+      }
+      return nextB;
+    }), 120);
     return () => clearInterval(i);
-  }, [step]);
-  useEffect(() => {
-    setPhase(burn < 40 ? "Converting video files..." : burn < 80 ? "Encoding menu and slide show..." : burn < 100 ? "Writing disc image..." : "Done");
-    if (burn >= 100 && step === 3) {
-      mkfile("vids", title.replace(/[\\/:*?"<>|]/g, "") + ".iso", "", 4.2e9);
-      setStep(4);
-    }
-  }, [burn, step, title]);
+  }, [step, title]);
+  /* The progress caption is a function of the burn percentage — it is computed,
+     not stored, so it can never lag a frame behind the bar next to it. */
+  const phase = burn < 40 ? "Converting video files..." : burn < 80 ? "Encoding menu and slide show..." : burn < 100 ? "Writing disc image..." : "Done";
   const toggle = (id: string) => setPicked((p) => (p.includes(id) ? p.filter((x) => x !== id) : [...p, id]));
   const titles = ["Add pictures and videos to the DVD", "Ready to burn disc", "Choose menu style", "Burning", "Finished"];
   return (

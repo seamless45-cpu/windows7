@@ -1,4 +1,4 @@
-/* build 20261203140018 — published 2026-12-03T14:00:18.876Z */
+/* build 20261203145309 — published 2026-12-03T14:53:09.490Z */
 /* Windows 7 Ultimate — service worker.
  *
  * The simulator is entirely client-side, so once its shell, icons, wallpapers
@@ -19,7 +19,7 @@
  *  - everything else: network with a cache fallback.
  *
  * VERSION is injected by the build — `?v=` at registration (see pwa.ts) and the
- * `20261203140018` stamp below, which scripts/publish-pages.mjs replaces on every
+ * `20261203145309` stamp below, which scripts/publish-pages.mjs replaces on every
  * publish — and is part of every cache name, so a new build gets new caches; the
  * old ones are deleted on activate. This worker also skips waiting and claims
  * clients on activate, so a new version takes over on the next load instead of
@@ -30,10 +30,10 @@
  */
 const params = new URL(self.location.href).searchParams;
 const BASE = params.get("base") || "";
-const VERSION = params.get("v") || "20261203140018";
+const VERSION = params.get("v") || "20261203145309";
 /** Bumped by scripts/publish-pages.mjs on every publish; part of the script's
  *  bytes, so GitHub Pages can never hand the browser an unchanged worker. */
-const BUILD = "20261203140018";
+const BUILD = "20261203145309";
 const SHELL = `w7-shell-${VERSION}-${BUILD}`;
 const RUNTIME = `w7-runtime-${VERSION}-${BUILD}`;
 const CACHE_PREFIX = "w7-";

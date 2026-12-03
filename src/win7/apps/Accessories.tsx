@@ -29,8 +29,11 @@ export function Notepad({ win }: { win: Win }) {
   const [goto, setGoto] = useState("1");
   const [font, setFont] = useState({ family: "Consolas", size: 14 });
   const ta = useRef<HTMLTextAreaElement>(null);
+  /* The latest text, kept current for the asynchronous save dialog. Written in an
+     effect, not during render: render must not have side effects, and a ref that
+     only the dialog reads does not need to be written mid-paint. */
   const st = useRef({ text, saved, fileId });
-  st.current = { text, saved, fileId };
+  useEffect(() => { st.current = { text, saved, fileId }; }, [text, saved, fileId]);
 
   const name = fileId ? fs[fileId]?.name || "Untitled" : "Untitled";
   useEffect(() => setWin(win.id, { title: `${name} - Notepad` }), [name, win.id]);
@@ -238,6 +241,15 @@ export function Notepad({ win }: { win: Win }) {
 }
 
 /* ================================================================ WordPad */
+/** A WordPad ribbon button. Module scope on purpose: a component defined inside
+ *  another component is a fresh type on every render, so React unmounts and
+ *  remounts the whole ribbon each time WordPad redraws. */
+function Tb({ label, on, fn, title }: { label: React.ReactNode; on?: boolean; fn: () => void; title: string }) {
+  return (
+    <button className={"rb-btn" + (on ? " on" : "")} title={title} onMouseDown={(e) => e.preventDefault()} onClick={fn}>{label}</button>
+  );
+}
+
 export function WordPad({ win }: { win: Win }) {
   const fs = useStore((s) => s.fs);
   const ed = useRef<HTMLDivElement>(null);
@@ -255,7 +267,7 @@ export function WordPad({ win }: { win: Win }) {
   const [wrap, setWrap] = useState<"window" | "ruler" | "none">("window");
   const [units, setUnits] = useState<"in" | "cm">("in");
   const st = useRef({ dirty, fileId });
-  st.current = { dirty, fileId };
+  useEffect(() => { st.current = { dirty, fileId }; }, [dirty, fileId]);
   const name = fileId ? fs[fileId]?.name || "Document" : "Document";
   useEffect(() => setWin(win.id, { title: `${name} - WordPad` }), [name, win.id]);
 
@@ -304,7 +316,7 @@ export function WordPad({ win }: { win: Win }) {
       return true;
     });
     return () => setGuard(win.id, null);
-  }); // eslint-disable-line react-hooks/exhaustive-deps
+  });  
 
   const cmd = (c: string, v?: string) => {
     ed.current?.focus();
@@ -332,9 +344,6 @@ export function WordPad({ win }: { win: Win }) {
     const q = prompt("Find what:");
     if (q) (window as unknown as { find: (s: string) => boolean }).find(q);
   };
-  const Tb = ({ label, on, fn, title }: { label: React.ReactNode; on?: boolean; fn: () => void; title: string }) => (
-    <button className={"rb-btn" + (on ? " on" : "")} title={title} onMouseDown={(e) => e.preventDefault()} onClick={fn}>{label}</button>
-  );
   return (
     <div className="wp">
       <div className="ribbon-tabs">
@@ -464,6 +473,12 @@ function evalTokens(tokens: string[]): number {
 }
 const fmtNum = (n: number) => (Number.isFinite(n) ? String(parseFloat(n.toPrecision(14))) : "Invalid input");
 
+/** A calculator key. Module scope so the 40-odd keys keep their identity between
+ *  renders instead of being remounted on every digit typed. */
+function B({ l, f, cls = "", after }: { l: React.ReactNode; f: () => void; cls?: string; after?: () => void }) {
+  return <button className={"cb2 " + cls} onClick={() => { f(); after?.(); }}>{l}</button>;
+}
+
 export function Calculator({ win }: { win: Win }) {
   const [sci, setSci] = useState(false);
   const [tokens, setTokens] = useState<string[]>([]);
@@ -476,6 +491,9 @@ export function Calculator({ win }: { win: Win }) {
   const [hist, setHist] = useState<string[]>([]);
   const [showHist, setShowHist] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
+  /* A key press leaves the button focused; the keypad wants the focus back so
+     the next keystroke types into the calculator, not into the button. */
+  const focusPad = useCallback(() => ref.current?.focus(), []);
 
   useEffect(() => setWin(win.id, { w: sci ? 548 : 262, h: showHist ? 480 : sci ? 392 : 392 }), [sci, win.id, showHist]);
   const cur = () => parseFloat(entry);
@@ -553,7 +571,6 @@ export function Calculator({ win }: { win: Win }) {
     else if (e.ctrlKey && k.toLowerCase() === "v") navigator.clipboard?.readText().then((t) => { const n = parseFloat(t); if (!isNaN(n)) { setEntry(fmtNum(n)); setFresh(true); } }).catch(() => {});
   };
 
-  const B = ({ l, f, cls = "" }: { l: React.ReactNode; f: () => void; cls?: string }) => <button className={"cb2 " + cls} onClick={() => { f(); ref.current?.focus(); }}>{l}</button>;
   const menus = [
     { label: "View", items: (): MenuItem[] => [{ label: "Standard", checked: !sci, radio: true, onClick: () => { setSci(false); clear(); } }, { label: "Scientific", checked: sci, radio: true, onClick: () => { setSci(true); clear(); } }, { sep: true }, { label: "History", checked: showHist, onClick: () => setShowHist(!showHist) }] },
     { label: "Edit", items: (): MenuItem[] => [{ label: "Copy", shortcut: "Ctrl+C", onClick: () => navigator.clipboard?.writeText(entry).catch(() => {}) }, { label: "Paste", shortcut: "Ctrl+V", onClick: () => navigator.clipboard?.readText().then((t) => { const n = parseFloat(t); if (!isNaN(n)) { setEntry(fmtNum(n)); setFresh(true); } }).catch(() => {}) }, { sep: true }, { label: "Clear history", onClick: () => setHist([]) }] },
@@ -573,22 +590,22 @@ export function Calculator({ win }: { win: Win }) {
           <div className="calc-sci">
             <div className="calc-radio"><label><input type="radio" checked={deg} onChange={() => setDeg(true)} /> Degrees</label><label><input type="radio" checked={!deg} onChange={() => setDeg(false)} /> Radians</label><label><input type="checkbox" checked={inv} onChange={(e) => setInv(e.target.checked)} /> Inv</label></div>
             <div className="calc-grid c5">
-              <B l="(" f={() => paren("(")} cls="s" /><B l=")" f={() => paren(")")} cls="s" /><B l="mod" f={() => op("mod")} cls="s" /><B l="n!" f={() => un(FACT)} cls="s" /><B l="π" f={() => { setEntry(String(Math.PI)); setFresh(true); }} cls="s" />
-              <B l={inv ? "asin" : "sin"} f={() => un((x) => (inv ? unrad(Math.asin(x)) : Math.sin(rad(x))))} cls="s" /><B l={inv ? "acos" : "cos"} f={() => un((x) => (inv ? unrad(Math.acos(x)) : Math.cos(rad(x))))} cls="s" /><B l={inv ? "atan" : "tan"} f={() => un((x) => (inv ? unrad(Math.atan(x)) : Math.tan(rad(x))))} cls="s" /><B l={inv ? "10ˣ" : "log"} f={() => un((x) => (inv ? Math.pow(10, x) : Math.log10(x)))} cls="s" /><B l={inv ? "eˣ" : "ln"} f={() => un((x) => (inv ? Math.exp(x) : Math.log(x)))} cls="s" />
-              <B l="x²" f={() => un((x) => x * x)} cls="s" /><B l="x³" f={() => un((x) => x * x * x)} cls="s" /><B l="xʸ" f={() => op("^")} cls="s" /><B l="e" f={() => { setEntry(String(Math.E)); setFresh(true); }} cls="s" /><B l="Exp" f={() => un((x) => x * 1)} cls="s" />
+              <B after={focusPad} l="(" f={() => paren("(")} cls="s" /><B after={focusPad} l=")" f={() => paren(")")} cls="s" /><B after={focusPad} l="mod" f={() => op("mod")} cls="s" /><B after={focusPad} l="n!" f={() => un(FACT)} cls="s" /><B after={focusPad} l="π" f={() => { setEntry(String(Math.PI)); setFresh(true); }} cls="s" />
+              <B after={focusPad} l={inv ? "asin" : "sin"} f={() => un((x) => (inv ? unrad(Math.asin(x)) : Math.sin(rad(x))))} cls="s" /><B after={focusPad} l={inv ? "acos" : "cos"} f={() => un((x) => (inv ? unrad(Math.acos(x)) : Math.cos(rad(x))))} cls="s" /><B after={focusPad} l={inv ? "atan" : "tan"} f={() => un((x) => (inv ? unrad(Math.atan(x)) : Math.tan(rad(x))))} cls="s" /><B after={focusPad} l={inv ? "10ˣ" : "log"} f={() => un((x) => (inv ? Math.pow(10, x) : Math.log10(x)))} cls="s" /><B after={focusPad} l={inv ? "eˣ" : "ln"} f={() => un((x) => (inv ? Math.exp(x) : Math.log(x)))} cls="s" />
+              <B after={focusPad} l="x²" f={() => un((x) => x * x)} cls="s" /><B after={focusPad} l="x³" f={() => un((x) => x * x * x)} cls="s" /><B after={focusPad} l="xʸ" f={() => op("^")} cls="s" /><B after={focusPad} l="e" f={() => { setEntry(String(Math.E)); setFresh(true); }} cls="s" /><B after={focusPad} l="Exp" f={() => un((x) => x * 1)} cls="s" />
             </div>
           </div>
         )}
         <div className="calc-main">
           <div className="calc-grid c5 mem">
-            <B l="MC" f={() => setMem(0)} cls="m" /><B l="MR" f={() => { setEntry(fmtNum(mem)); setFresh(true); }} cls="m" /><B l="MS" f={() => setMem(cur())} cls="m" /><B l="M+" f={() => setMem(mem + cur())} cls="m" /><B l="M-" f={() => setMem(mem - cur())} cls="m" />
+            <B after={focusPad} l="MC" f={() => setMem(0)} cls="m" /><B after={focusPad} l="MR" f={() => { setEntry(fmtNum(mem)); setFresh(true); }} cls="m" /><B after={focusPad} l="MS" f={() => setMem(cur())} cls="m" /><B after={focusPad} l="M+" f={() => setMem(mem + cur())} cls="m" /><B after={focusPad} l="M-" f={() => setMem(mem - cur())} cls="m" />
           </div>
           <div className="calc-grid c5">
-            <B l="←" f={back} cls="o" /><B l="CE" f={() => { setEntry("0"); setFresh(true); setErr(null); }} cls="o" /><B l="C" f={clear} cls="o" /><B l="±" f={sign} cls="o" /><B l="√" f={() => un(Math.sqrt)} cls="o" />
-            <B l="7" f={() => digit("7")} /><B l="8" f={() => digit("8")} /><B l="9" f={() => digit("9")} /><B l="/" f={() => op("÷")} cls="o" /><B l="%" f={percent} cls="o" />
-            <B l="4" f={() => digit("4")} /><B l="5" f={() => digit("5")} /><B l="6" f={() => digit("6")} /><B l="*" f={() => op("×")} cls="o" /><B l="1/x" f={() => un((x) => 1 / x)} cls="o" />
-            <B l="1" f={() => digit("1")} /><B l="2" f={() => digit("2")} /><B l="3" f={() => digit("3")} /><B l="-" f={() => op("-")} cls="o" /><B l="=" f={equals} cls="eq" />
-            <B l="0" f={() => digit("0")} cls="zero" /><B l="." f={dot} /><B l="+" f={() => op("+")} cls="o" />
+            <B after={focusPad} l="←" f={back} cls="o" /><B after={focusPad} l="CE" f={() => { setEntry("0"); setFresh(true); setErr(null); }} cls="o" /><B after={focusPad} l="C" f={clear} cls="o" /><B after={focusPad} l="±" f={sign} cls="o" /><B after={focusPad} l="√" f={() => un(Math.sqrt)} cls="o" />
+            <B after={focusPad} l="7" f={() => digit("7")} /><B after={focusPad} l="8" f={() => digit("8")} /><B after={focusPad} l="9" f={() => digit("9")} /><B after={focusPad} l="/" f={() => op("÷")} cls="o" /><B after={focusPad} l="%" f={percent} cls="o" />
+            <B after={focusPad} l="4" f={() => digit("4")} /><B after={focusPad} l="5" f={() => digit("5")} /><B after={focusPad} l="6" f={() => digit("6")} /><B after={focusPad} l="*" f={() => op("×")} cls="o" /><B after={focusPad} l="1/x" f={() => un((x) => 1 / x)} cls="o" />
+            <B after={focusPad} l="1" f={() => digit("1")} /><B after={focusPad} l="2" f={() => digit("2")} /><B after={focusPad} l="3" f={() => digit("3")} /><B after={focusPad} l="-" f={() => op("-")} cls="o" /><B after={focusPad} l="=" f={equals} cls="eq" />
+            <B after={focusPad} l="0" f={() => digit("0")} cls="zero" /><B after={focusPad} l="." f={dot} /><B after={focusPad} l="+" f={() => op("+")} cls="o" />
           </div>
         </div>
       </div>

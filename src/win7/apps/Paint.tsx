@@ -4,6 +4,13 @@ import { Win, useStore, getState, setWin, setGuard, closeWin, msgBox, printDocum
 import { Btn, Check } from "../ui";
 import { openFileDialog } from "../dialogs";
 
+/** A Paint tool button. Module scope, like the ribbon buttons in WordPad: a
+ *  component declared inside Paint is a new type each render, so the whole tool
+ *  grid is torn down and rebuilt on every brush stroke. */
+function ToolBtn({ t, label, title, active, pick }: { t: Tool; label: string; title: string; active: boolean; pick: (t: Tool) => void }) {
+  return <button className={"pt-btn" + (active ? " on" : "")} title={title} onClick={() => pick(t)}>{label}</button>;
+}
+
 type Tool = "pencil" | "brush" | "eraser" | "fill" | "picker" | "text" | "magnifier" | "select" | "line" | "rect" | "ellipse" | "roundrect" | "triangle" | "diamond" | "pentagon" | "hexagon" | "star" | "arrow";
 const SHAPES: [Tool, string][] = [["line", "╱"], ["rect", "▭"], ["roundrect", "▢"], ["ellipse", "◯"], ["triangle", "△"], ["diamond", "◇"], ["pentagon", "⬠"], ["hexagon", "⬡"], ["star", "☆"], ["arrow", "➜"]];
 const PALETTE = ["#000000", "#7f7f7f", "#880015", "#ed1c24", "#ff7f27", "#fff200", "#22b14c", "#00a2e8", "#3f48cc", "#a349a4", "#ffffff", "#c3c3c3", "#b97a57", "#ffaec9", "#ffc90e", "#efe4b0", "#b5e61d", "#99d9ea", "#7092be", "#c8bfe7", "#464646", "#9c5a3c", "#fdd2a0", "#d3f9bc", "#a0e0f0", "#a0b4e8", "#5c1a1a", "#1a3a5c"];
@@ -55,8 +62,10 @@ export function Paint({ win }: { win: Win }) {
   const redo = useRef<ImageData[]>([]);
   const clip = useRef<ImageData | null>(null);
   const drag = useRef<{ on: boolean; last: { x: number; y: number }; start: { x: number; y: number }; base?: ImageData; color: string; mode?: string; off?: { x: number; y: number } }>({ on: false, last: { x: 0, y: 0 }, start: { x: 0, y: 0 }, color: "#000" });
+  /* Latest dirty/fileId for the async save dialog; written in an effect so the
+     render pass stays free of side effects. */
   const st = useRef({ dirty, fileId });
-  st.current = { dirty, fileId };
+  useEffect(() => { st.current = { dirty, fileId }; }, [dirty, fileId]);
 
   // Returns null when the canvas is not mounted yet (or the browser refuses a
   // 2D context, e.g. after a GPU reset) so callers can bail out instead of crashing.
@@ -439,7 +448,7 @@ export function Paint({ win }: { win: Win }) {
     commitSel();
     pushUndo();
     const img = clip.current;
-    d0.base = snap() || undefined;
+    drag.current.base = snap() || undefined;
     const tmp = document.createElement("canvas");
     tmp.width = img.width; tmp.height = img.height;
     tmp.getContext("2d")?.putImageData(img, 0, 0);
@@ -447,13 +456,12 @@ export function Paint({ win }: { win: Win }) {
     setTool("select");
     setSel({ x: 0, y: 0, w: img.width, h: img.height, img });
   };
-  const d0 = drag.current;
   const deleteSel = () => {
     if (!sel) return;
     if (!sel.img) {
       const g = ctx();
       if (g) { pushUndo(); g.fillStyle = c2; g.fillRect(sel.x, sel.y, sel.w, sel.h); }
-    } else if (d0.base) ctx()?.putImageData(d0.base, 0, 0);
+    } else if (drag.current.base) ctx()?.putImageData(drag.current.base, 0, 0);
     setSel(null);
   };
 
@@ -487,10 +495,13 @@ export function Paint({ win }: { win: Win }) {
     ];
     showMenu({ x: r.left / view.scale, y: r.bottom / view.scale }, items);
   };
-  const T = ({ t, label, title }: { t: Tool; label: string; title: string }) => (
-    <button className={"pt-btn" + (tool === t ? " on" : "")} title={title} onClick={() => { if (tool !== "picker") setPrevTool(tool); setTool(t); if (t !== "select") commitSel(); }}>{label}</button>
-  );
   const setColor = (c: string, right = false) => (right || active === 2 ? setC2(c) : setC1(c));
+  /* Choosing a tool keeps the previous tool so the picker can return to it. */
+  const pick = (t: Tool) => {
+    if (tool !== "picker") setPrevTool(tool);
+    setTool(t);
+    if (t !== "select") commitSel();
+  };
 
   return (
     <div className="paint" tabIndex={0} onKeyDown={key}>
@@ -520,11 +531,11 @@ export function Paint({ win }: { win: Win }) {
       ) : (
       <div className="ribbon">
         <div className="rg"><div className="rg-body"><button className="rb-btn" onClick={paste}><b>📋</b><br />Paste</button><div><button className="rb-btn" onClick={() => copySel(true)}>✂ Cut</button><button className="rb-btn" onClick={() => copySel(false)}>⎘ Copy</button></div></div><div className="rg-t">Clipboard</div></div>
-        <div className="rg"><div className="rg-body"><div className="pt-grid"><T t="select" label="⬚" title="Select" /><button className="pt-btn" title="Crop" onClick={cropSel}>⌗</button><button className="pt-btn" title="Resize and skew" onClick={() => setResizeDlg(true)}>⤢</button>
+        <div className="rg"><div className="rg-body"><div className="pt-grid"><ToolBtn t="select" active={tool === "select"} label="⬚" title="Select" pick={pick} /><button className="pt-btn" title="Crop" onClick={cropSel}>⌗</button><button className="pt-btn" title="Resize and skew" onClick={() => setResizeDlg(true)}>⤢</button>
           <button className="pt-btn" title="Rotate" onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); showMenu({ x: r.left / view.scale, y: r.bottom / view.scale }, [{ label: "Rotate right 90°", onClick: () => transform("r90") }, { label: "Rotate left 90°", onClick: () => transform("l90") }, { label: "Rotate 180°", onClick: () => transform("r180") }, { label: "Flip vertical", onClick: () => transform("fv") }, { label: "Flip horizontal", onClick: () => transform("fh") }]); }}>⟳</button></div></div><div className="rg-t">Image</div></div>
-        <div className="rg"><div className="rg-body"><div className="pt-grid"><T t="pencil" label="✎" title="Pencil" /><T t="fill" label="◍" title="Fill with color" /><T t="text" label="A" title="Text" /><T t="eraser" label="▭" title="Eraser" /><T t="picker" label="✒" title="Color picker" /><T t="magnifier" label="⌕" title="Magnifier" /></div></div><div className="rg-t">Tools</div></div>
+        <div className="rg"><div className="rg-body"><div className="pt-grid"><ToolBtn t="pencil" active={tool === "pencil"} label="✎" title="Pencil" pick={pick} /><ToolBtn t="fill" active={tool === "fill"} label="◍" title="Fill with color" pick={pick} /><ToolBtn t="text" active={tool === "text"} label="A" title="Text" pick={pick} /><ToolBtn t="eraser" active={tool === "eraser"} label="▭" title="Eraser" pick={pick} /><ToolBtn t="picker" active={tool === "picker"} label="✒" title="Color picker" pick={pick} /><ToolBtn t="magnifier" active={tool === "magnifier"} label="⌕" title="Magnifier" pick={pick} /></div></div><div className="rg-t">Tools</div></div>
         <div className="rg"><div className="rg-body"><button className={"rb-btn" + (tool === "brush" ? " on" : "")} onClick={(e) => { setTool("brush"); const r = e.currentTarget.getBoundingClientRect(); showMenu({ x: r.left / view.scale, y: r.bottom / view.scale }, BRUSHES.map((b) => ({ label: b, checked: brush === b, radio: true, onClick: () => { setBrush(b); setTool("brush"); } }))); }}><b>🖌</b><br />Brushes ▾</button></div><div className="rg-t">Brushes</div></div>
-        <div className="rg"><div className="rg-body"><div className="pt-grid shapes">{SHAPES.map(([t, l]) => <T key={t} t={t} label={l} title={t} />)}</div>
+        <div className="rg"><div className="rg-body"><div className="pt-grid shapes">{SHAPES.map(([t, l]) => <ToolBtn key={t} t={t} active={tool === t} label={l} title={t} pick={pick} />)}</div>
           <div className="col"><select className="w7input" value={fillMode} onChange={(e) => setFillMode(e.target.value as "outline" | "both" | "fill")}><option value="outline">Outline</option><option value="both">Outline + fill</option><option value="fill">Solid fill</option></select></div></div><div className="rg-t">Shapes</div></div>
         <div className="rg"><div className="rg-body col"><div className="pt-size">{[1, 2, 3, 5, 8].map((s) => <button key={s} className={size === s ? "on" : ""} onClick={() => setSize(s)} title={s + "px"}><i style={{ height: s }} /></button>)}</div>
           {tool === "text" && <select className="w7input" value={fontSize} onChange={(e) => setFontSize(+e.target.value)}>{[10, 14, 18, 24, 32, 48].map((f) => <option key={f} value={f}>{f} pt</option>)}</select>}</div><div className="rg-t">Size</div></div>

@@ -242,7 +242,7 @@ export function StickyNotes2() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }); // eslint-disable-line react-hooks/exhaustive-deps
+  });  
 
   return (
     <div className="sn">
@@ -299,7 +299,7 @@ export function SpeechRecognition(_: { win: Win }) {
   const [typed, setTyped] = useState("");
   const [lang, setLang] = useState(() => lsGet("win7.speech.lang", "en-US"));
   const [confidence, setConfidence] = useState(0);
-  const rec = useRef<any>(null); // eslint-disable-line @typescript-eslint/no-explicit-any
+  const rec = useRef<any>(null);  
   const supported = typeof window !== "undefined" && !!((window as unknown as { webkitSpeechRecognition?: unknown; SpeechRecognition?: unknown }).webkitSpeechRecognition || (window as unknown as { SpeechRecognition?: unknown }).SpeechRecognition);
 
   const runCommand = (raw: string) => {
@@ -356,11 +356,11 @@ export function SpeechRecognition(_: { win: Win }) {
     if (!supported) return;
     try {
       const C = (window as unknown as { webkitSpeechRecognition: new () => unknown; SpeechRecognition: new () => unknown }).webkitSpeechRecognition || (window as unknown as { SpeechRecognition: new () => unknown }).SpeechRecognition;
-      const r = new C() as any; // eslint-disable-line @typescript-eslint/no-explicit-any
+      const r = new C() as any;  
       r.continuous = true;
       r.interimResults = true;
       r.lang = lang;
-      r.onresult = (ev: any) => { // eslint-disable-line @typescript-eslint/no-explicit-any
+      r.onresult = (ev: any) => {  
         const res = ev.results[ev.results.length - 1];
         setConfidence(Math.round((res[0].confidence || 0.9) * 100));
         if (res.isFinal) runCommand(res[0].transcript);
