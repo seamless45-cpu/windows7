@@ -1198,3 +1198,58 @@ to a crash from silence.
   `scripts/make-buzz.py`.
 * Out of silence, `snapshotAudio()` falls back to a slice of the crash buffer so the stop
   screen is never silent.
+
+## The inverted flights (fixed)
+
+The open was **shrinking into place**: measured frame by frame, a Notepad window started at
+738 × 482 px and grew *down* to 640 × 440. That is the opposite of an Aero open, which
+starts slightly small and behind the screen and comes forward.
+
+Cause: **handedness**. DWM's `BuildMatrix` numbers belong to its own camera, and that camera
+contains `Scale(1, 1, -1)` — it flips z before projecting. CSS has no such flip, so:
+
+| DWM says | DWM means | in CSS, carried over verbatim |
+| --- | --- | --- |
+| `zTrans = +0.1` | a tenth of a height **behind** the screen | +z is **toward the viewer** → starts 15 % too big |
+| `pitch = +5°` at t=0 | tilts one way | tilts the other |
+| `yaw = −2°` on close | the same | mirrored |
+
+The fix is the camera's flip made explicit (`HZ = −1` on z, pitch and yaw). Verified with a
+box probe — the top edge measures 384 px under `rotateX(+5deg)` and 409 px under
+`rotateX(−5deg)`, so CSS's sign convention is the opposite of DWM's — and then on the real
+window: **600 → 640 px**, growing into place, with the opacity ramp unchanged. The close
+still shrinks only a few percent (634 px) and fades linearly; that is correct, the close does
+not zoom.
+
+Minimise/restore needed the same correction on its `v1 * (−5°, −8°, −1°)` tilt.
+
+## Balloon animations are back — fade only
+
+Two separate problems:
+
+1. **They were switched off.** `.nomotion-panels .balloon { animation: none !important }`
+   sat in the group that kills animation on the taskbar, so with the default settings a
+   notification appeared and disappeared at full opacity. The balloon is the one piece of
+   motion Windows 7 *does* put on the bar, and that rule removed exactly the wrong thing.
+   It is out of the group now and only has its duration pinned.
+2. **They slid.** Both keyframes moved the bubble (`translateY(8px)` in, `6px` out). Removed
+   — in and out are `opacity` only, 250 ms in and 300 ms out, linear.
+
+Measured: opacity steps 0 → 0.07 → 0.13 → … → 1 over 250 ms with `transform: none` at every
+frame, and a dismiss walks 1 → 0.93 → 0.87 → … → 0 with the same `transform: none`.
+
+## The stop-screen sound, again
+
+Three things were still wrong at the bug check:
+
+- **The sound that was playing carried on.** Freezing a fragment of the exclaim tone while
+  the exclaim tone itself kept playing to its natural end at full volume meant the stop
+  screen sounded like the crash *interrupted nothing*. Everything audible is now cut at the
+  moment of the freeze; only the frozen buffer and the 900 Hz tone run.
+- **The crash obeyed the volume slider and the scheme trim.** A bug check at 20 % system
+  volume was a whisper under the screen. The stutter is the *hardware*, so it plays at a
+  fixed level now — frozen buffer 0.5, 900 Hz tone 0.85, measured on the elements. Mute is
+  the one switch still honoured: that is an explicit instruction from the user and nothing
+  in the simulator overrides it.
+- The frozen buffer was at 45 %, which put it under the buzz. It is at 50 % and clearly
+  audible as a fragment rather than as a hum.

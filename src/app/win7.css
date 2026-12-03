@@ -453,9 +453,10 @@
   color: #000; font-size: 12px; line-height: 16px; cursor: default;
   background: #fff; border: 1px solid #8b8b8b; border-radius: 9px;
   box-shadow: 0 2px 7px rgba(0,0,0,.35);
-  /* opacity + transform only: the rise is compositor work, never layout */
-  animation: balloonin .25s cubic-bezier(.2,.7,.3,1) both;
-  will-change: opacity, transform;
+  /* A fade, and nothing else: no rise, no slide, no scale. Compositor-only, so
+     a balloon never lays out the taskbar. */
+  animation: balloonin .25s linear both;
+  will-change: opacity;
 }
 /* the inner white mat and the soft second keyline that make it read as a
    piece of paper rather than a tooltip */
@@ -478,7 +479,7 @@
 .balloon-h span.balloon-x { margin-left: auto; color: #666; font-size: 11px; padding: 0 2px; cursor: pointer; }
 .balloon-h span.balloon-x:hover { color: #000; }
 .balloon-body { position: relative; z-index: 1; }
-@keyframes balloonin { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+@keyframes balloonin { from { opacity: 0; } to { opacity: 1; } }
 .balloon-h { display: flex; gap: 6px; align-items: center; margin-bottom: 3px; } .balloon-h span { margin-left: auto; color: #555; }
 
 /* ---------- start menu ---------- */
@@ -930,7 +931,7 @@ textarea.w7input { height: auto; padding: 3px; }
    Aero flights either way. */
 .nomotion-panels .start-menu, .nomotion-panels .flyout, .nomotion-panels .ctx,
 .nomotion-panels .jumplist, .nomotion-panels .thumbs, .nomotion-panels .thumb,
-.nomotion-panels .balloon, .nomotion-panels .altab, .nomotion-panels .altab-box,
+.nomotion-panels .altab, .nomotion-panels .altab-box,
 .nomotion-panels .modal-dim, .nomotion-panels .sm-results, .nomotion-panels .sm-none,
 .nomotion-panels .ie-tab, .nomotion-panels .tb-btn, .nomotion-panels .tray-ico,
 .nomotion-panels .tray-clock, .nomotion-panels .orb-img, .nomotion-panels .taskbar,
@@ -946,7 +947,11 @@ textarea.w7input { height: auto; padding: 3px; }
 /* the panels are not faded in either — they are simply there */
 .nomotion-panels .start-menu { animation: none !important; }
 .nomotion-panels .start-menu.open { transition: none !important; }
-.nomotion-panels .balloon { animation: none !important; }
+/* ...except the balloon tip, which is the balloon's own fade and not a taskbar
+   transition. It used to be killed here, so with the taskbar's animations off
+   (the default) a notification appeared and vanished at full opacity — the one
+   piece of motion Windows puts on the bar was the one piece missing. */
+.nomotion-panels .balloon { animation-duration: .25s !important; }
 
 /* ===== Aero motion, but respect the OS "reduce motion" setting ===== */
 @media (prefers-reduced-motion: reduce) {
@@ -1012,10 +1017,11 @@ textarea.w7input { height: auto; padding: 3px; }
 .cb { transition: background-color .1s ease-out, box-shadow .1s ease-out, filter .1s ease-out; }
 .cb:active { filter: brightness(.94); }
 
-/* A balloon that is dismissed (clicked or timed out) fades and settles back
-   down over 300 ms — it never pops out of existence. */
-.balloon.closing { animation: balloonout .3s cubic-bezier(.4,0,.6,1) forwards; pointer-events: none; }
-@keyframes balloonout { from { opacity: 1; transform: none; } to { opacity: 0; transform: translateY(6px); } }
+/* A balloon that is dismissed (clicked or timed out) fades out over 300 ms —
+   opacity only, like the way in. It never pops out of existence and it never
+   slides. */
+.balloon.closing { animation: balloonout .3s linear forwards; pointer-events: none; }
+@keyframes balloonout { from { opacity: 1; } to { opacity: 0; } }
 
 /* Dialogs: Windows 7 fades a modal dialog in behind a dimmed owner window. */
 .modal-dim { animation: fadein .2s ease-out both; }
