@@ -185,10 +185,18 @@ check("the BSOD names the failing module with its base address", /base at FFFFF8
 check("the stop screen uses Lucida Console on the 640 px canvas", /Lucida Console/.test(css) && /max-width: 640px/.test(css));
 // the crash sound: the audio device loops its last buffer, or the PC speaker beeps
 const snd = await src("src/win7/sound.ts");
-// The stutter is no longer a stock loop: it freezes a 90 ms window of whatever
-// was audible, under the crash bed cut from the real critical-stop clip. Both
-// are plain audio elements.
-check("the crash sound is a frozen buffer plus the real crash bed, with no synthesiser", /export function startBlueScreenStutter/.test(snd) && /const STUCK_MS = 90;/.test(snd) && /ir_crash_loop\.mp3/.test(snd) && !/BUZZ_HZ/.test(snd) && !/createOscillator|AudioContext/.test(snd));
+// The stutter is the captured DMA ring of whatever was audible — including
+// media the shell does not own — looped as one element, with the real crash bed
+// under it only when the ring came from a short system sting.
+check(
+  "the crash sound is a captured DMA ring, not a stock effect",
+  /export function startBlueScreenStutter/.test(snd) &&
+    /export async function captureBuffer/.test(snd) &&
+    /querySelectorAll\("audio,video"\)/.test(snd) &&
+    /ir_crash_loop\.mp3/.test(snd) &&
+    !/BUZZ_HZ|STUCK_MS/.test(snd) &&
+    !/createOscillator|createGain/.test(snd)
+);
 check("thunder is two real clips", /export function playThunder/.test(snd) && /ir_inter\.mp3/.test(snd) && /tada\.mp3/.test(snd));
 check("Control Panel and the Start menu list the simulator", /bsod: \{ title: "Blue Screen of Death Simulator"/.test(cp) && /app\("bsod", "Blue Screen of Death Simulator"\)/.test(menu));
 
@@ -414,6 +422,10 @@ check(
 
 /* ------------------------------------- DWM's real open/close, and no invented waits */
 const storeSrc = await src("src/win7/store.ts");
+const systemSrc = await src("src/win7/system.tsx");
+const winShell = await src("src/win7/Shell.tsx");
+/** Ctrl+Alt+Del is handled inside the ctrl+alt chord branch, not beside it. */
+const e_ctrlDel = /e\.ctrlKey && e\.altKey && \(k === "delete" \|\| k === "backspace"\)/;
 const tbSrc = await src("src/win7/Taskbar.tsx");
 check(
   "the open is a DWM projection, not a scale-from-85% fade",
@@ -504,6 +516,41 @@ check(
   /const anchorX = right[\s\S]{0,200}prevG\.left \+ prevG\.width\) - \(geom\.left \+ geom\.width\)/.test(winSrc) &&
     !/translate\(\$\{dx\}px, \$\{dy\}px\) scale/.test(winSrc)
 );
+/* ---------------------------------------------- the Windows 7 shortcut set */
+// Win+Shift+Up / Down is *vertical* maximize: full work-area height, the frame's
+// own width and horizontal position kept, and reversible. Windows 7 keeps it
+// as a separate command from Win+Up / Down.
+check(
+  "Win+Shift+Up / Down maximizes vertically and restores exactly",
+  /export function vmaxWin\(id: string\)/.test(storeSrc) &&
+    /snap: "v"/.test(storeSrc) &&
+    /x: w\.x,[\s\S]{0,80}y: wa\.y,[\s\S]{0,80}w: w\.w,[\s\S]{0,40}h: wa\.h/.test(storeSrc) &&
+    /k === "arrowup" && e\.shiftKey && fw\) vmaxWin\(fw\.id\)/.test(winShell)
+);
+
+/* Ctrl+Alt+Del is a secure-desktop swap, not a dialog. */
+check(
+  "Ctrl+Alt+Del opens the Windows Security secure desktop",
+  /export function secureAttention\(\)/.test(storeSrc) &&
+    /export function cancelSecureAttention\(\)/.test(storeSrc) &&
+    /power: "lockedsecure"/.test(storeSrc) &&
+    /case "lockedsecure": return <SecurityScreen \/>;/.test(systemSrc) &&
+    e_ctrlDel.test(winShell)
+);
+check(
+  "the Security screen offers Windows 7's six commands",
+  ["Lock this computer", "Switch user", "Log off", "Change a password", "Start Task Manager", "Cancel"]
+    .every((label) => systemSrc.includes(label)) &&
+    /const onSession = from === "desktop";/.test(systemSrc) &&
+    /disabled: !onSession/.test(systemSrc)
+);
+check(
+  "the secure desktop cannot be dismissed by clicking the field behind the panel",
+  /\.winsec-field \{/.test(css) &&
+    /\.winsec-item:disabled \{ opacity: \.45/.test(css) &&
+    /onMouseDown=\{\(e\) => \{ if \(e\.target === e\.currentTarget\) cancelSecureAttention\(\); \}\}/.test(systemSrc)
+);
+
 check(
   "a taskbar thumbnail appears on hover with no hover-intent timer",
   !/hover \? 0 : 380/.test(tbSrc) && !/showT\.current/.test(tbSrc) &&

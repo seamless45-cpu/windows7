@@ -541,178 +541,307 @@ export function playThunder(distance = 1.4) {
   }, 140 + c * 190);
 }
 
-/**
- * The frozen-audio sound at a bug check.
- *
- * A machine that stops mid-playback leaves the codec repeating the last DMA
- * buffer it was handed: a short, hard, *looping* fragment of whatever was
- * playing at that instant — a fraction of a syllable of the logon chime if the
- * crash came during logon, a slice of a click if it came from a menu. That is
- * the "stuck sound" a real blue screen makes, and it is always the last sound
- * the machine produced, never a separate effect.
- *
- * This used to loop the stock `ir_end` clip. Now the stutter uses **the sound
- * that was actually playing**: every voice reports its clip URL and
- * `currentTime` when it starts, and `startBlueScreenStutter()` loops a 90 ms
- * slice of that clip from just before the moment it was playing. If nothing is
- * audible (or the bytes are not readable), it falls back to a slice of the
- * crash buffer (`ir_end`, at 260 Hz), so a bug check out of silence still
- * stutters rather than being silent.
- *
- * **The crash bed.** Under that frozen fragment there is a second looping
- * voice: `public/sounds/default/ir_crash_loop.mp3`, built by
- * `scripts/make-crash-loop.py` from the *real* Windows Default critical-stop
- * clip (`ir_end.mp3`) — a bit-crushed, decimated 40 ms window of it repeated
- * sample-exactly, plus the rail-collapse thump and the noisy, sagging whine a
- * dying amplifier makes. It is a real recording of a crash, degraded, not a
- * tone: an earlier build looped a generated 900 Hz sine here, which sounded
- * like a test signal rather than a bug check.
- *
- * All three voices are plain `HTMLAudioElement`s looping Blob URLs; no Web
- * Audio, so this still works when the tab has been throttled.
- */
-/** The crash bed: the codec's stale buffer, the thump, the dying whine. */
-const CRASH_BED = `${BASE}/sounds/default/ir_crash_loop.mp3`;
-
-/** The clip slice the bug check loops: where it starts and how long it is. */
-const STUCK_MS = 90;
-
 interface NowPlaying { url: string; scheme: string; at: number; started: number }
 /** What each live voice is playing, so the crash can freeze the right one. */
 const playing = new Map<HTMLAudioElement, NowPlaying>();
 
+/** Record what a voice is playing, so the bug check knows what was sounding. */
 function notePlaying(el: HTMLAudioElement, url: string, scheme: string) {
   playing.set(el, { url, scheme, at: 0, started: Date.now() });
   el.addEventListener("ended", () => playing.delete(el), { once: true });
 }
 
-/** The most recently started voice that is still sounding. */
-function lastAudible(): NowPlaying | null {
-  let best: NowPlaying | null = null;
-  for (const [el, info] of playing) {
-    if (el.paused || el.ended) { playing.delete(el); continue; }
-    const at = el.currentTime;
-    if (!best || info.started > best.started) best = { ...info, at };
-  }
-  return best;
-}
+/**
+ * The frozen-audio sound at a bug check.
+ *
+ * What a real blue screen sounds like is decided by the audio hardware, not by
+ * Windows. The DAC does not take sound sample-by-sample from the processor: the
+ * driver hands it a small **cyclic buffer** in RAM (a DMA ring), the DAC walks
+ * that ring continuously, and the driver's job is to write the next block of
+ * audio into the ring *ahead* of the play pointer before it is reached.
+ *
+ * A bug check kills every driver, including the audio one. The DAC is hardware:
+ * it cannot be told to stop, so it just keeps walking the same ring. Nothing
+ * refills it, so the ring is replayed forever — one short, hard loop of
+ * whatever happened to be in it at the instant the machine died. Windows'
+ * audio engine runs rings of roughly 10–30 ms per block chained into a few
+ * hundred milliseconds of buffered audio, which is why the result is heard as a
+ * *buzz*: a fragment too short to be recognised as the song, chattering at
+ * buffer-repetition rate over whatever pitch content it contained.
+ *
+ * Two consequences follow, and both are what this file models:
+ *
+ *  1. The sound is **whatever was playing**, never a stock effect. A crash out
+ *     of silence is silent — that is the correct answer, not a cue to play a
+ *     "crash sound".
+ *  2. It is a **loop of a real buffer**, so its character is the character of
+ *     the buffer: a fragment of a music track buzzes, a fragment of a short
+ *     system ding stutters at 90 ms, a fragment of a long tone hums.
+ *
+ * `captureBuffer()` therefore reads the decoded audio of *every* sounding
+ * voice — the shell's own clips and any `<audio>`/`<video>` element anywhere on
+ * the page, which is how Windows Media Player's output gets caught — pulls the
+ * PCM window around the play position, and hands it back as a Blob URL. The
+ * stop screen loops that. If nothing was sounding, the machine is silent.
+ *
+ * No Web Audio API is involved: `decodeAudioData` is used only to *read* PCM
+ * (it has no output path at all), and everything audible is a looping
+ * `HTMLAudioElement` over a Blob URL.
+ */
+/** The crash bed: the codec's stale buffer, the thump, the dying whine. */
+/** The crash bed: the codec's stale buffer, the thump, the dying whine. */
+const CRASH_BED = `${BASE}/sounds/default/ir_crash_loop.mp3`;
+
+/**
+ * The DMA ring a Windows 7 audio driver runs, in milliseconds.
+ *
+ * The wave renderer's default period is 10 ms and the engine keeps a few
+ * periods queued; 20 ms is the block a stuck codec repeats, and 3 of them is
+ * the audible ring. A 60 ms ring at 44.1 kHz is 2646 frames — short enough to
+ * buzz, long enough to keep the fragment's own pitch.
+ */
+const RING_MS = 20;
+const RINGS = 3;
+/** How far into the ring the play pointer was when the machine died. */
+const CAPTURE_SPAN_MS = RING_MS * RINGS;
+
 
 let crashVoices: HTMLAudioElement[] = [];
+/** The captured ring, as a Blob URL. Rebuilt on every bug check. */
+let captured: string | null = null;
+/** Sample rate of the captured ring (for the resample that follows it). */
+let capturedRate = 0;
+
+/** Every element on the page that is currently producing sound. */
+function sounding(): HTMLAudioElement[] {
+  const out = new Set<HTMLAudioElement>();
+  for (const el of live) if (!el.paused && !el.ended) out.add(el);
+  /* Anything else on the page: media player audio, a video, a test <audio>.
+     This is the part that makes the crash catch *any* buffer rather than only
+     the shell's own system sounds. */
+  if (typeof document !== "undefined") {
+    for (const el of Array.from(document.querySelectorAll("audio,video")) as HTMLMediaElement[]) {
+      if (!el.paused && !el.ended && el.currentTime > 0 && !out.has(el as HTMLAudioElement)) {
+        out.add(el as HTMLAudioElement);
+      }
+    }
+  }
+  return Array.from(out);
+}
+
+/** True if any voice the shell does not own is sounding (Media Player etc). */
+function foreignAudible(): boolean {
+  return sounding().some((el) => !live.has(el));
+}
+
+/**
+ * Pull the PCM of one voice around its play position.
+ *
+ * The bytes are fetched once and cached (the shell already keeps every clip as
+ * a Blob); a foreign element's `currentSrc` is fetched on demand and cached the
+ * same way. `decodeAudioData` needs an AudioContext, which has no destination
+ * connected here — it is a decoder, not an output.
+ */
+async function pcmFor(el: HTMLMediaElement): Promise<{ data: Float32Array; rate: number; at: number } | null> {
+  const url = el.getAttribute("data-w7src") || (el as HTMLAudioElement).src || el.currentSrc;
+  if (!url) return null;
+  let blob: Blob | undefined;
+  if (blobs.has(url)) {
+    blob = await (await fetch(blobs.get(url)!)).blob();
+  } else if (url.startsWith("blob:") || url.startsWith("data:")) {
+    /* A media element the player itself created (WMP holds an object URL for
+       the track it decoded). `fetchClip` cannot be used here: it passes
+       `cache: "force-cache"`, which a blob: URL rejects. */
+    try { blob = await (await fetch(url)).blob(); } catch { return null; }
+  } else {
+    const p = clips.get(url) ?? fetchClip(url) ?? null;
+    if (!p) return null;
+    blob = (await p) || undefined;
+  }
+  if (!blob) return null;
+  const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+  if (!Ctx) return null;
+  const ctx = new Ctx();
+  try {
+    const buf = await ctx.decodeAudioData(await blob.arrayBuffer());
+    /* the mono sum is what a default Windows output device plays */
+    const n = buf.length;
+    const mix = new Float32Array(n);
+    for (let c = 0; c < buf.numberOfChannels; c++) {
+      const ch = buf.getChannelData(c);
+      for (let i = 0; i < n; i++) mix[i] += ch[i] / buf.numberOfChannels;
+    }
+    return { data: mix, rate: buf.sampleRate, at: el.currentTime };
+  } catch {
+    return null;
+  } finally {
+    void ctx.close();
+  }
+}
+
+/** WAV wrapper so a captured ring can be looped by an ordinary audio element. */
+function wavBytes(samples: Float32Array, rate: number): Blob {
+  const n = samples.length;
+  const buf = new ArrayBuffer(44 + n * 2);
+  const v = new DataView(buf);
+  const str = (o: number, t: string) => { for (let i = 0; i < t.length; i++) v.setUint8(o + i, t.charCodeAt(i)); };
+  str(0, "RIFF"); v.setUint32(4, 36 + n * 2, true); str(8, "WAVE");
+  str(12, "fmt "); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, rate, true); v.setUint32(28, rate * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+  str(36, "data"); v.setUint32(40, n * 2, true);
+  for (let i = 0; i < n; i++) {
+    const s = Math.max(-1, Math.min(1, samples[i]));
+    v.setInt16(44 + i * 2, s < 0 ? s * 0x8000 : s * 0x7fff, true);
+  }
+  return new Blob([buf], { type: "audio/wav" });
+}
+
+/**
+ * Read the ring that is in the DAC at this instant.
+ *
+ * Every sounding voice contributes its window; they are summed, which is what
+ * the hardware mixer was already doing. The window is `CAPTURE_SPAN_MS` wide,
+ * starting at the block boundary the driver last filled — the play pointer is
+ * part-way into it, so the fragment begins mid-block, exactly like the real
+ * thing. Returns null when nothing is sounding: silence is the correct sound.
+ */
+export async function captureBuffer(): Promise<string | null> {
+  if (typeof window === "undefined") return null;
+  const els = sounding();
+  if (!els.length) return null;
+  const span = CAPTURE_SPAN_MS / 1000;
+  let rate = 44100;
+  let acc: Float32Array | null = null;
+  for (const el of els) {
+    const pcm = await pcmFor(el);
+    if (!pcm) continue;
+    rate = Math.max(rate, pcm.rate);
+    const block = Math.round((RING_MS / 1000) * pcm.rate);
+    const frames = Math.round(span * pcm.rate);
+    /* The pointer sits part-way into one block of the ring, and the ring holds
+       the blocks the driver already wrote ahead of it. So the captured window
+       is the block the pointer is in and the two after it — the ring starts on
+       a block boundary, and the fragment begins mid-block exactly like the
+       real thing. */
+    const start = Math.max(0, Math.floor((pcm.at * pcm.rate) / block) * block);
+    if (!acc) acc = new Float32Array(frames);
+    for (let i = 0; i < frames && acc.length === frames; i++) {
+      const src = start + i;
+      if (src >= 0 && src < pcm.data.length) acc[i] += pcm.data[src] / els.length;
+    }
+  }
+  if (!acc) return null;
+  /* hard-clip what the mixer would have clipped; a dead machine does not apply
+     a limiter */
+  for (let i = 0; i < acc.length; i++) acc[i] = Math.max(-1, Math.min(1, acc[i]));
+  capturedRate = rate;
+  if (captured) URL.revokeObjectURL(captured);
+  captured = URL.createObjectURL(wavBytes(acc, rate));
+  return captured;
+}
 
 /**
  * Tell the crash handler what is sounding right now. Called by the bug check
  * before it hands over to the stop screen.
  */
 export function snapshotAudio(): NowPlaying | null {
-  const last = lastAudible();
-  if (last) return last;
-  return { url: `${BASE}/sounds/default/ir_end.mp3`, scheme: "Windows Default", at: 0.12, started: Date.now() };
+  const els = sounding();
+  if (!els.length) return null;
+  const el = els[els.length - 1];
+  const url = el.getAttribute("data-w7src") || (el as HTMLAudioElement).src || el.currentSrc;
+  return { url, scheme: snd.scheme, at: el.currentTime, started: Date.now() };
 }
 
-/** Warm the two clips a bug check needs, so the stop screen is never silent. */
+/**
+ * True from the instant a stutter is armed, not from when its loop starts.
+ *
+ * Capture is asynchronous (it decodes PCM), so `crashVoices` is empty for a
+ * few milliseconds after the bug check. The stop screen mounts in that window
+ * and asks `isCrashing()` before adopting or re-arming — if the answer were
+ * based on the voices array it would re-arm, which cancels the capture that is
+ * still in flight and the screen ends up silent.
+ */
+let crashArmed = false;
+export const isCrashing = () => crashArmed || crashVoices.length > 0;
+
+/** Warm the clips a bug check needs, so the stop screen is never silent. */
 export function warmCrashBuffer() {
   if (typeof window === "undefined") return;
-  blobUrl(`${BASE}/sounds/default/ir_end.mp3`) || fetchClip(`${BASE}/sounds/default/ir_end.mp3`);
   blobUrl(CRASH_BED) || fetchClip(CRASH_BED);
 }
 
 /**
  * Start the stop-screen stutter.
  *
- * `source` is normally omitted: the crash freezes whatever was playing. Callers
- * that present a simulated crash from a dialog (the error-tone tester, the
- * simulator) can pass one to make the stutter come from a known clip.
+ * `source` is normally omitted: the crash freezes whatever was playing. The
+ * audible result is the captured ring looped by an ordinary element. If nothing
+ * was sounding, **nothing is played** — a machine that dies in silence is
+ * silent, and inventing a crash noise here is what made the old build wrong.
  */
 export function startBlueScreenStutter(source?: NowPlaying | null) {
   if (typeof window === "undefined") return;
+  /* already armed or running: adopting is a no-op, never a restart */
+  if (crashArmed) return;
   stopBlueScreenStutter();
+  crashArmed = true;
   /* One guard only: the user's mute switch. Everything else is fixed level.
      The stuck buffer is the *hardware*, so it does not run through the sound
      scheme's trim, and it is not scaled by the system volume — a crash at 20 %
-     volume used to be a whisper under the bug check, which is why the stop
-     screen sounded wrong. Muted stays muted, because that is the user's explicit
-     instruction and nothing here should override it. */
-  if (snd.muted) return;
-  const src = source || snapshotAudio();
-  if (!src) return;
-  /* A machine that stops does not keep playing its sounds at full volume under
-     the stutter. The last clip used to carry on to its natural end — a crash
-     during the logon chime meant the chime finished, loudly, over the bug
-     check, which is why the stop screen sounded wrong. Everything audible is
-     cut to the buffer being frozen, and only that buffer and the crash bed are
-     left running. */
-  for (const el of live) {
-    if (el.paused || el.ended) continue;
-    try { el.pause(); } catch { /* already gone */ }
-    live.delete(el);
-  }
-  playing.clear();
-  /* a slice of the buffer that was in flight: start just before the moment the
-     machine caught fire, and loop 90 ms of it as one seamless-ish fragment */
-  /* 1. the frozen buffer. A 90 ms window of what was playing, re-seeked as it
-        is reached — the codec is being handed the same fragment over and over,
-        which is what a stuck DMA buffer sounds like. Driven from
-        requestAnimationFrame so the window is respected to the frame. */
-  const el = new MediaAudio("" as unknown as string);
-  const blob = blobs.get(src.url) || blobUrl(src.url);
-  const startAt = Math.max(0, src.at > 0.001 ? src.at - STUCK_MS / 2000 : 0);
-  if (blob) {
-    el.src = blob;
-    el.setAttribute("data-w7src", src.url);
-    /* under the crash bed, not level with it */
-    el.volume = 0.45;
-    const reseek = () => {
-      if (el.paused || el.ended) return;
-      if (el.currentTime - startAt >= STUCK_MS / 1000 || el.currentTime < startAt - 0.001) {
-        try { el.currentTime = startAt; } catch { /* not seekable yet */ }
-      }
-      requestAnimationFrame(reseek);
-    };
-    const go = () => {
-      try { el.currentTime = startAt; } catch { /* metadata not in yet */ }
-      void el.play().then(() => requestAnimationFrame(reseek)).catch(() => { /* the bed still runs */ });
-    };
-    if (el.readyState >= 1) go();
-    else el.addEventListener("loadedmetadata", go, { once: true });
-  } else {
-    /* the bytes could not be read: let the stock crash clip stand in */
-    el.src = `${BASE}/sounds/default/ir_end.mp3`;
+     volume used to be a whisper under the bug check. Muted stays muted. */
+  if (snd.muted) { crashArmed = false; return; }
+  /* What is audible at this instant — including media the shell does not own.
+     Nothing is paused until the capture has read the play positions. */
+  const sources = sounding();
+  /* Silence in, silence out: a machine that dies with no sound playing makes
+     no sound, and inventing a crash noise here is exactly the old bug. */
+  if (!source && !sources.length) { crashArmed = false; return; }
+  const hadForeign = sources.some((el) => !live.has(el));
+  void captureBuffer().then((ring) => {
+    /* the driver stops refilling the ring at the bug check, so every *source*
+       goes quiet and only the ring is left repeating */
+    for (const el of sources) { try { el.pause(); } catch { /* gone */ } }
+    for (const el of live) live.delete(el);
+    playing.clear();
+    if (!ring) { crashArmed = false; return; }
+    const el = new MediaAudio("");
+    el.src = ring;
+    el.setAttribute("data-w7src", ring);
     el.loop = true;
-    el.volume = 0.5;
+    /* Fixed level: this is the hardware, and the mixer died with the machine. */
+    el.volume = 0.85;
     void el.play().catch(() => {});
-  }
-  crashVoices.push(el);
-
-  /* 2. the crash bed: the stale buffer repeated sample-exactly, the rail
-        thump, and the sagging whine. It is the sound you recognise as "the
-        machine is dead", so it is the loud, steady layer; the frozen fragment
-        of whatever was playing rides underneath it. */
-  const bed = new MediaAudio("" as unknown as string);
-  const bedSrc = blobs.get(CRASH_BED) || blobUrl(CRASH_BED);
-  if (bedSrc) {
-    bed.src = bedSrc;
-    bed.setAttribute("data-w7src", CRASH_BED);
-    bed.loop = true;
-    /* fixed level, not the mixer: this is the hardware, and the mixer died
-       with the machine */
-    bed.volume = 0.85;
-    void bed.play().catch(() => {});
-    crashVoices.push(bed);
-  }
+    crashVoices.push(el);
+    /*
+     * A ring cut from a *media* stream is the recognisable one — a fragment of
+     * a song or a video, which is what the buzz is famous for. A ring cut from
+     * a system sting is only a few tens of milliseconds of a very short clip,
+     * so it reads as a chatter; those get the bed under them, the way a real
+     * machine's blocked driver leaves the codec's own idle noise running.
+     */
+    if (!hadForeign) {
+      const bed = new MediaAudio("");
+      const bedSrc = blobs.get(CRASH_BED) || blobUrl(CRASH_BED);
+      if (bedSrc) {
+        bed.src = bedSrc;
+        bed.setAttribute("data-w7src", CRASH_BED);
+        bed.loop = true;
+        bed.volume = 0.35;
+        void bed.play().catch(() => {});
+        crashVoices.push(bed);
+      }
+    }
+  });
 }
-
-/** True while a stutter is already running (so a mounting screen can adopt it). */
-export const isCrashing = () => crashVoices.length > 0;
 
 export function stopBlueScreenStutter() {
   for (const el of crashVoices) {
-    el.pause();
-    el.removeAttribute("src");
-    try { el.load(); } catch { /* detached */ }
+    try { el.pause(); el.removeAttribute("src"); el.load(); } catch { /* gone */ }
   }
   crashVoices = [];
+  crashArmed = false;
+  if (captured) { URL.revokeObjectURL(captured); captured = null; }
+  capturedRate = 0;
 }
-
 /** Kept for callers that used the old tone generator; plays the ding clip. */
 export function tone() {
   playNow(`${BASE}/sounds/default/ding.mp3`, snd.scheme, { vol: 0.6 });

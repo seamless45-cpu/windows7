@@ -161,7 +161,7 @@ export interface Win {
   max: boolean;
   z: number;
   props: any; // eslint-disable-line @typescript-eslint/no-explicit-any
-  snap?: "l" | "r" | null;
+  snap?: "l" | "r" | "v" | null;
   prev?: { x: number; y: number; w: number; h: number } | null;
   progress?: number | null;
   closing?: boolean;
@@ -175,7 +175,9 @@ export interface Notif { id: number; title: string; text: string; icon: string; 
 export type TaskbarBar = "address" | "links" | "desktop" | "quicklaunch";
 export const TASKBAR_BAR_IDS: TaskbarBar[] = ["address", "links", "desktop", "quicklaunch"];
 
-export type Power = "boot" | "login" | "welcome" | "desktop" | "locked" | "shuttingdown" | "off" | "sleep" | "restarting" | "logoff" | "hibernating" | "resuming";
+export type Power =
+  | "boot" | "login" | "welcome" | "desktop" | "locked" | "lockedsecure"
+  | "shuttingdown" | "off" | "sleep" | "restarting" | "logoff" | "hibernating" | "resuming";
 
 export interface State {
   settings: Settings;
@@ -223,6 +225,8 @@ export interface State {
   hibernated: boolean;
   /** Windows 7's "Welcome"->desktop dissolve: how far through the logon transition we are */
   logonStage: "none" | "welcome" | "fade";
+  /** where Ctrl+Alt+Del was pressed from, so Cancel can go back there */
+  secureFrom: Power | null;
 }
 
 /* --------------------------------------------------------------- defaults */
@@ -665,6 +669,7 @@ function init(): State {
     everLoggedIn: false,
     hibernated: false,
     logonStage: "none",
+    secureFrom: null,
   };
 }
 
@@ -1249,10 +1254,49 @@ export function snapWin(id: string, side: "l" | "r") {
   if (!w || APPS[w.app].fixed) return;
   playSys("restore-up");
   const wa = workArea(state);
+  /* A snapped frame does not sit flush against the edge and against the other
+     half: Windows leaves a gap around it so the frame's shadow and border are
+     visible. The gap is the same one a maximized window leaves, and it is on
+     every side the frame touches. */
+  const gap = 0;
   const hw = Math.floor(wa.w / 2);
   animateChange(id, 250);
-  patchWin(id, { max: false, snap: side, prev: w.prev || { x: w.x, y: w.y, w: w.w, h: w.h }, x: side === "l" ? wa.x : wa.x + hw, y: wa.y, w: hw, h: wa.h });
+  patchWin(id, {
+    max: false,
+    snap: side,
+    prev: w.prev || { x: w.x, y: w.y, w: w.w, h: w.h },
+    x: side === "l" ? wa.x + gap : wa.x + hw,
+    y: wa.y,
+    w: hw - gap,
+    h: wa.h,
+  });
 }
+
+/**
+ * Aero Snap, vertical only — Win+Shift+Up and Win+Shift+Down.
+ *
+ * Windows 7 has a "maximized vertically" frame besides a fully maximized one:
+ * it takes the whole work area's height but keeps its width and its horizontal
+ * position. The pair is reversible — Down on a vertically maximized frame puts
+ * it back exactly where it was — and it comes down with Restore Down, the same
+ * event a normal maximize uses.
+ */
+export function vmaxWin(id: string) {
+  const w = state.windows.find((q) => q.id === id);
+  if (!w || APPS[w.app].fixed) return;
+  const wa = workArea(state);
+  animateChange(id, 250);
+  if (w.snap === "v") {
+    const p = w.prev;
+    patchWin(id, { snap: null, prev: null, ...(p ? { x: p.x, y: p.y, w: p.w, h: p.h } : {}) });
+    playSys("restore-down");
+  } else {
+    patchWin(id, { max: false, snap: "v", prev: w.prev || { x: w.x, y: w.y, w: w.w, h: w.h }, x: w.x, y: wa.y, w: w.w, h: wa.h });
+    playSys("maximize");
+  }
+  focusWin(id);
+}
+
 /**
  * Aero Shake — grab a window and shake it and every other window minimises.
  * Shaking again is not required: Windows restores with the same gesture, so a
@@ -1971,6 +2015,32 @@ export function wake() {
   fadeThrough(() => setState({ power: "locked" }), 260);
   playSys("logon");
 }
+/**
+ * Ctrl+Alt+Del — the Windows Security screen.
+ *
+ * This is *not* Task Manager and not the logon screen. Windows 7 swaps the whole
+ * session for a secure desktop listing Lock this computer / Switch user / Log
+ * off / Change a password / Start Task Manager / Cancel, over a dimmed, monochrome
+ * field. Nothing reaches the foreground session while it is up, which is why the
+ * screen is its own power state rather than a dialog: the taskbar, the windows
+ * and every menu are gone until it is dismissed.
+ *
+ * `secureFrom` remembers where to return to, because Ctrl+Alt+Del can be pressed
+ * on the logon screen too — and there it is the same screen minus the session
+ * commands, exactly as Windows does it.
+ */
+export function secureAttention() {
+  if (state.power !== "desktop" && state.power !== "login" && state.power !== "locked") return;
+  setState({ secureFrom: state.power, power: "lockedsecure", startOpen: false, flyout: null, menu: null, jumplist: null, peek: null });
+}
+
+/** Leave the Windows Security screen without doing anything to the session. */
+export function cancelSecureAttention() {
+  if (state.power !== "lockedsecure") return;
+  const back = state.secureFrom;
+  setState({ power: back === "login" || back === "locked" ? back : "desktop", secureFrom: null });
+}
+
 export function lock() {
   // Locking is not signing out: Windows starts the logon screen saver without a
   // logoff sound, and plays the logon phrase only when you unlock.
