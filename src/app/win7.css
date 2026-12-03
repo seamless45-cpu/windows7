@@ -1359,8 +1359,16 @@ textarea.w7input { height: auto; padding: 3px; }
    then fades in over ~300 ms; both halves are linear, which is why the real
    transition never appears to "lurch". */
 .fade-black { position: absolute; inset: 0; z-index: 200000; background: #000; pointer-events: none; }
-.fade-black.out { animation: fadeto .26s linear forwards; }
-.fade-black.in { animation: fadefrom .3s linear forwards; }
+/*
+ * DWM's secure-desktop fade. It is not a linear dissolve and not a cross-fade:
+ * the machine holds a fully black frame between the two halves, which is what
+ * makes a sign-out read as "the session ended" rather than "the picture
+ * changed". The out phase decelerates into black (cubic-bezier(0, 0, .58, 1) is
+ * the curve's shape), the dark frame is held, and the in phase accelerates out
+ * of it.
+ */
+.fade-black.out { animation: fadeto .30s cubic-bezier(.2, .0, .58, 1) forwards; }
+.fade-black.in { animation: fadefrom .34s cubic-bezier(.42, .0, .8, .6) forwards; }
 @keyframes fadeto { from { opacity: 0; } to { opacity: 1; } }
 @keyframes fadefrom { from { opacity: 1; } to { opacity: 0; } }
 

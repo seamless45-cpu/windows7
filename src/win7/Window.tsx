@@ -233,10 +233,23 @@ const WindowFrame = memo(function WindowFrame({ win, active, peek, wx, wy, ww, w
     if (same || !win.changing || fixed || !animationsEnabled) return;
     if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
     maxFlight.current?.cancel();
-    const dx = prevG.left - geom.left;
-    const dy = prevG.top - geom.top;
     const sx = prevG.width / Math.max(1, geom.width);
     const sy = prevG.height / Math.max(1, geom.height);
+    /*
+     * A FLIP drawn with `scale()` about an origin is not
+     * `translate(prev.left - next.left, …) scale(sx, sy)` unless the origin is
+     * the top-left corner — those two only
+     * commute for origin (0, 0). Every case below anchors a *caption* corner,
+     * so the flight from "top right" was landing a whole window width off: a
+     * maximize started at x = −445 instead of 250.
+     *
+     * Resolved exactly: scaling about O by s puts q at O + s·(q − O), and the
+     * old rect's corner p0 has to arrive at the new rect's p1, so
+     *   translate = p1 − O − s·(p0 − O)
+     * which is `−s·dx` for O = p1 (top-left) and the mirror-image form for a
+     * right anchor. Everything is in screen pixels here, hence the / sc.
+     */
+    const sc = view.scale || 1;
     // Aero does not grow a frame from its centre: the edge that stays put is
     // the one nearest the wall it is going to. Un-maximizing therefore peels
     // off the top-right corner (where the Restore button is), snapping to a
@@ -249,6 +262,17 @@ const WindowFrame = memo(function WindowFrame({ win, active, peek, wx, wy, ww, w
       : goingMax ? "top right"
       : prevG.top === geom.top && prevG.height === geom.height ? (geom.left < prevG.left ? "top right" : "top left")
       : "top left";
+    const right = origin === "top right";
+    /* The anchored corner is the caption one: the scale happens about it, so
+       the translate only has to carry *that corner* from its old page position
+       to its new one. Both deltas are measured in screen pixels and divided
+       back out because the transform lives inside the scaled stage. */
+    const anchorX = right
+      ? (prevG.left + prevG.width) - (geom.left + geom.width)
+      : prevG.left - geom.left;
+    const anchorY = prevG.top - geom.top;
+    const trX = (anchorX * sc) / sc;
+    const trY = (anchorY * sc) / sc;
     /* The freeze happens before the geometry change is painted, so the first
        frame of the flight is already the cheap version. */
     const frozenUntil = 250;
@@ -257,7 +281,7 @@ const WindowFrame = memo(function WindowFrame({ win, active, peek, wx, wy, ww, w
     el.classList.add("win-frozen");
     const animation = el.animate(
       [
-        { transform: `translate(${dx}px, ${dy}px) scale(${sx}, ${sy})`, transformOrigin: origin },
+        { transform: `translate(${trX.toFixed(2)}px, ${trY.toFixed(2)}px) scale(${sx}, ${sy})`, transformOrigin: origin },
         { transform: "none", transformOrigin: origin },
       ],
       { duration: 250, easing: "linear" }
@@ -554,21 +578,32 @@ const WindowFrame = memo(function WindowFrame({ win, active, peek, wx, wy, ww, w
      * animation two endpoints) is what makes the fold continuous instead of
      * parking the window for 150 ms and then snapping.
      */
+    /**
+     * DWM's minimize / restore model, per frame.
+     *
+     * Minimize is linear (`v1 = t`); restore launches (`v1 = sqrt`, i.e.
+     * `1 - sqrt(1 - t)` of the distance is already covered early). In both
+     * directions `k` is **how far the frame has travelled towards the button**:
+     * k = 0 is the window, k = 1 is the button-sized rect. Geometry and tilt
+     * ride on `k`, and the fade is its complement, so a minimize visibly folds
+     * *into* the button and a restore unfolds *out of* it.
+     *
+     * The earlier version interpolated the geometry with `cv` — the
+     * complement of `k` — so minimize played the restore curve (starting at
+     * button size and growing) and restore played the minimize curve. That was
+     * the inversion.
+     */
     const minStep = (t: number, restoring: boolean) => {
       const p2 = Math.max(0, Math.min(1, t));
-      const cv = restoring ? 1 - Math.sqrt(1 - p2) : 1 - p2;
-      const v1 = 1 - cv;
-      const x = tx * cv;
-      const y = ty * cv;
-      const sxc = 1 + (sx - 1) * cv;
-      const syc = 1 + (sy - 1) * cv;
-      /* `opacity = minimize ? cv * .85 : cv` — the two directions are *not*
-         symmetric in DWM: the minimize dims to 85 % on the way out, while the
-         restore comes back up to full. (An earlier pass clamped this to avoid
-         the first-frame dimming; the clamp was fighting the source, so it is
-         gone — a minimize really does drop a few percent of opacity in its
-         first frame, and at 60 fps nobody can see 15 %.) */
-      const op = restoring ? cv : cv * 0.85;
+      const travelled = restoring ? 1 - Math.sqrt(1 - p2) : p2;
+      const k = restoring ? 1 - travelled : travelled;
+      const x = tx * k;
+      const y = ty * k;
+      const sxc = 1 + (sx - 1) * k;
+      const syc = 1 + (sy - 1) * k;
+      /* `opacity = minimize ? cv * .85 : cv`, where `cv` is 1 - k: the
+         minimize dims a little as it leaves, the restore comes up from 0. */
+      const op = restoring ? 1 - k : (1 - k) * 0.85;
       /* pivot: DWM's model is T(0,-1,0)·R·T(0,1,0) in normalised units, i.e.
          the rotation hinges on the frame's **bottom edge**; CSS's origin has to
          stay on the centre so the perspective matches the camera, so the hinge
@@ -577,11 +612,11 @@ const WindowFrame = memo(function WindowFrame({ win, active, peek, wx, wy, ww, w
       const piv = fh / 2;
       const persp = (1.01 * fh).toFixed(1);
       return {
-        /* DWM's `v1 * (-5°, -8°, -1°)`, through the same camera flip as the
+        /* DWM's `k * (-5°, -8°, -1°)`, through the same camera flip as the
            open/close (see HZ in `aeroStep`): the signs invert in CSS. */
         transform: `perspective(${persp}px) translate(${x.toFixed(2)}px, ${y.toFixed(2)}px) `
           + `translateY(${piv.toFixed(2)}px) scale(${sxc.toFixed(4)}, ${syc.toFixed(4)}) `
-          + `rotateX(${(-v1 * -5).toFixed(2)}deg) rotateY(${(-v1 * -8).toFixed(2)}deg) rotateZ(${(-v1 * -1).toFixed(2)}deg) `
+          + `rotateX(${(-k * -5).toFixed(2)}deg) rotateY(${(-k * -8).toFixed(2)}deg) rotateZ(${(-k * -1).toFixed(2)}deg) `
           + `translateY(${(-piv).toFixed(2)}px)`,
         opacity: +op.toFixed(4),
         visibility: "visible" as const,

@@ -12,8 +12,8 @@
  * the features that depended on them were rebuilt around playable clips:
  *
  *  • the rolling output recorder that froze the last fragment at a bug check —
- *    replaced by the Windows 7 crash sound clip itself (`ir_end`, the same
- *    stalled-driver buzz a real machine emits);
+ *    replaced by a looping slice of the sound that was actually playing, under
+ *    the crash bed (`ir_crash_loop`);
  *  • the synthesised keyboard click — replaced by the shorter of the two
  *    navigation clips, played at a low volume.
  *
@@ -559,23 +559,20 @@ export function playThunder(distance = 1.4) {
  * crash buffer (`ir_end`, at 260 Hz), so a bug check out of silence still
  * stutters rather than being silent.
  *
- * **900 Hz.** The other half of a stuck buffer is the tone the hardware leaves
- * behind: a coil whine / flyback whine sitting at about 900 Hz, which is what a
- * dead machine's speakers emit as a steady pitch under the rattle. It is a
- * generated sine — `public/sounds/default/ir_buzz.mp3`, 4 s of 900 Hz — and it
- * is only ever used here, as a second looping voice under the buffer slice.
+ * **The crash bed.** Under that frozen fragment there is a second looping
+ * voice: `public/sounds/default/ir_crash_loop.mp3`, built by
+ * `scripts/make-crash-loop.py` from the *real* Windows Default critical-stop
+ * clip (`ir_end.mp3`) — a bit-crushed, decimated 40 ms window of it repeated
+ * sample-exactly, plus the rail-collapse thump and the noisy, sagging whine a
+ * dying amplifier makes. It is a real recording of a crash, degraded, not a
+ * tone: an earlier build looped a generated 900 Hz sine here, which sounded
+ * like a test signal rather than a bug check.
  *
  * All three voices are plain `HTMLAudioElement`s looping Blob URLs; no Web
  * Audio, so this still works when the tab has been throttled.
  */
-const BUZZ_HZ = 900;
-const BUZZ_CLIP = (() => {
-  /* generated as 900 Hz so the constant and the asset cannot drift apart */
-  const sr = 44100;
-  const cycles = 4; /* 4 cycles × 900 Hz = one seamless loop at 22050 samples */
-  const n = Math.round((sr * cycles) / BUZZ_HZ);
-  return { url: `${BASE}/sounds/default/ir_buzz.mp3`, hz: BUZZ_HZ, samples: n };
-})();
+/** The crash bed: the codec's stale buffer, the thump, the dying whine. */
+const CRASH_BED = `${BASE}/sounds/default/ir_crash_loop.mp3`;
 
 /** The clip slice the bug check loops: where it starts and how long it is. */
 const STUCK_MS = 90;
@@ -616,7 +613,7 @@ export function snapshotAudio(): NowPlaying | null {
 export function warmCrashBuffer() {
   if (typeof window === "undefined") return;
   blobUrl(`${BASE}/sounds/default/ir_end.mp3`) || fetchClip(`${BASE}/sounds/default/ir_end.mp3`);
-  blobUrl(BUZZ_CLIP.url) || fetchClip(BUZZ_CLIP.url);
+  blobUrl(CRASH_BED) || fetchClip(CRASH_BED);
 }
 
 /**
@@ -642,8 +639,8 @@ export function startBlueScreenStutter(source?: NowPlaying | null) {
      the stutter. The last clip used to carry on to its natural end — a crash
      during the logon chime meant the chime finished, loudly, over the bug
      check, which is why the stop screen sounded wrong. Everything audible is
-     cut to the buffer being frozen, and only that buffer and the 900 Hz tone
-     are left running. */
+     cut to the buffer being frozen, and only that buffer and the crash bed are
+     left running. */
   for (const el of live) {
     if (el.paused || el.ended) continue;
     try { el.pause(); } catch { /* already gone */ }
@@ -662,8 +659,8 @@ export function startBlueScreenStutter(source?: NowPlaying | null) {
   if (blob) {
     el.src = blob;
     el.setAttribute("data-w7src", src.url);
-    /* under the buzz, not level with it */
-    el.volume = 0.5;
+    /* under the crash bed, not level with it */
+    el.volume = 0.45;
     const reseek = () => {
       if (el.paused || el.ended) return;
       if (el.currentTime - startAt >= STUCK_MS / 1000 || el.currentTime < startAt - 0.001) {
@@ -673,7 +670,7 @@ export function startBlueScreenStutter(source?: NowPlaying | null) {
     };
     const go = () => {
       try { el.currentTime = startAt; } catch { /* metadata not in yet */ }
-      void el.play().then(() => requestAnimationFrame(reseek)).catch(() => { /* buzz still runs */ });
+      void el.play().then(() => requestAnimationFrame(reseek)).catch(() => { /* the bed still runs */ });
     };
     if (el.readyState >= 1) go();
     else el.addEventListener("loadedmetadata", go, { once: true });
@@ -686,20 +683,21 @@ export function startBlueScreenStutter(source?: NowPlaying | null) {
   }
   crashVoices.push(el);
 
-  /* 2. 900 Hz, the pitch the stopped hardware whines at. It is the sound you
-        recognise as "the machine is dead", so it is the loud, steady layer;
-        the frozen buffer rides underneath it. */
-  const buzz = new MediaAudio("" as unknown as string);
-  const buzzSrc = blobs.get(BUZZ_CLIP.url) || blobUrl(BUZZ_CLIP.url);
-  if (buzzSrc) {
-    buzz.src = buzzSrc;
-    buzz.setAttribute("data-w7src", BUZZ_CLIP.url);
-    buzz.loop = true;
-    /* fixed level, not the mixer: this is the hardware's whine, and the mixer
-       died with the machine. 0.85 is loud enough to sit under the fragment. */
-    buzz.volume = 0.85;
-    void buzz.play().catch(() => {});
-    crashVoices.push(buzz);
+  /* 2. the crash bed: the stale buffer repeated sample-exactly, the rail
+        thump, and the sagging whine. It is the sound you recognise as "the
+        machine is dead", so it is the loud, steady layer; the frozen fragment
+        of whatever was playing rides underneath it. */
+  const bed = new MediaAudio("" as unknown as string);
+  const bedSrc = blobs.get(CRASH_BED) || blobUrl(CRASH_BED);
+  if (bedSrc) {
+    bed.src = bedSrc;
+    bed.setAttribute("data-w7src", CRASH_BED);
+    bed.loop = true;
+    /* fixed level, not the mixer: this is the hardware, and the mixer died
+       with the machine */
+    bed.volume = 0.85;
+    void bed.play().catch(() => {});
+    crashVoices.push(bed);
   }
 }
 

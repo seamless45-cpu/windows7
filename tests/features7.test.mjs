@@ -186,8 +186,9 @@ check("the stop screen uses Lucida Console on the 640 px canvas", /Lucida Consol
 // the crash sound: the audio device loops its last buffer, or the PC speaker beeps
 const snd = await src("src/win7/sound.ts");
 // The stutter is no longer a stock loop: it freezes a 90 ms window of whatever
-// was audible, under a 900 Hz hardware tone. Both are plain audio elements.
-check("the crash sound is a frozen buffer plus a 900 Hz tone, with no synthesiser", /export function startBlueScreenStutter/.test(snd) && /const STUCK_MS = 90;/.test(snd) && /BUZZ_HZ = 900/.test(snd) && !/createOscillator|AudioContext/.test(snd));
+// was audible, under the crash bed cut from the real critical-stop clip. Both
+// are plain audio elements.
+check("the crash sound is a frozen buffer plus the real crash bed, with no synthesiser", /export function startBlueScreenStutter/.test(snd) && /const STUCK_MS = 90;/.test(snd) && /ir_crash_loop\.mp3/.test(snd) && !/BUZZ_HZ/.test(snd) && !/createOscillator|AudioContext/.test(snd));
 check("thunder is two real clips", /export function playThunder/.test(snd) && /ir_inter\.mp3/.test(snd) && /tada\.mp3/.test(snd));
 check("Control Panel and the Start menu list the simulator", /bsod: \{ title: "Blue Screen of Death Simulator"/.test(cp) && /app\("bsod", "Blue Screen of Death Simulator"\)/.test(menu));
 
@@ -218,7 +219,20 @@ check("the inactive Aero frame drops to a faint tint", /\.win\.inactive \{ backg
 check("the Aero caption text keeps its glow", /\.win\.active \.w-title-text \{[\s\S]{0,220}0 0 17px rgba\(255,255,255,\.6\)/.test(css));
 check("jump lists use the Aero glass panel and section rules", /\.jl-sec \{[\s\S]{0,200}border-top: 1px solid #dfe7f1/.test(css2) && /\.jl-item:hover \{[\s\S]{0,160}box-shadow: inset 0 0 0 1px rgba\(255,255,255,\.85\)/.test(css2));
 check("windows open over 250 ms and close over 166 ms (DWM projections)", /const OPEN_MS = 250;/.test(await src("src/win7/Window.tsx")) && /const CLOSE_MS = 166;/.test(await src("src/win7/Window.tsx")));
-check("the secure-desktop fade is linear each way", /\.fade-black\.out \{ animation: fadeto \.26s linear/.test(css) && /\.fade-black\.in \{ animation: fadefrom \.3s linear/.test(css));
+// DWM's secure-desktop fade is not linear and it does not cross-fade: it
+// decelerates into a held black frame and accelerates back out of it.
+check(
+  "the secure-desktop fade decelerates into black and holds it, then accelerates out",
+  /\.fade-black\.out \{ animation: fadeto \.30s cubic-bezier\(\.2, \.0, \.58, 1\) forwards; \}/.test(css) &&
+    /\.fade-black\.in \{ animation: fadefrom \.34s cubic-bezier\(\.42, \.0, \.8, \.6\) forwards; \}/.test(css) &&
+    /export function fadeThrough\(mid: \(\) => void, ms = 220, hold = 90\)/.test(store) &&
+    /window\.setTimeout\(\(\) => \{[\s\S]{0,180}hold\)/.test(store)
+);
+check(
+  "sleep, wake and hibernate resume all pass through black",
+  /export function wake\(\) \{[\s\S]{0,160}fadeThrough/.test(store) &&
+    /export function resumeFromHibernate\(\) \{[\s\S]{0,220}fadeThrough/.test(store)
+);
 check("the caption lights up just after the frame", /\.win \.w-title, \.win \.w-btns \{ animation: captionin \.26s linear \.04s both/.test(css));
 
 /* the simulator's own chrome follows the shell's */
@@ -443,7 +457,7 @@ check(
 );
 check(
   "minimize and restore use DWM's asymmetric opacity",
-  /const op = restoring \? cv : cv \* 0\.85;/.test(winSrc) &&
+  /const op = restoring \? 1 - k : \(1 - k\) \* 0\.85;/.test(winSrc) &&
     /const persp = \(1\.01 \* fh\)\.toFixed\(1\);/.test(winSrc)
 );
 check(
@@ -468,17 +482,27 @@ check(
   "minimize folds into the taskbar button the way DWM does it",
   /const finalW = bw \* 0\.6;/.test(winSrc) &&
     /const top = br \? br\.top - finalH/.test(winSrc) &&
-    /rotateX\(\$\{\(-v1 \* -5\)/.test(winSrc) &&
-    /rotateY\(\$\{\(-v1 \* -8\)/.test(winSrc) &&
-    /rotateZ\(\$\{\(-v1 \* -1\)/.test(winSrc) &&
-    /const op = restoring \? cv : cv \* 0\.85;/.test(winSrc) &&
+    /rotateX\(\$\{\(-k \* -5\)/.test(winSrc) &&
+    /rotateY\(\$\{\(-k \* -8\)/.test(winSrc) &&
+    /rotateZ\(\$\{\(-k \* -1\)/.test(winSrc) &&
+    /const op = restoring \? 1 - k : \(1 - k\) \* 0\.85;/.test(winSrc) &&
     /const piv = fh \/ 2;/.test(winSrc)
 );
 check(
   "minimize and restore are generated from DWM's curve, not two endpoints",
-  /const cv = restoring \? 1 - Math\.sqrt\(1 - p2\) : 1 - p2;/.test(winSrc) &&
+  /const travelled = restoring \? 1 - Math\.sqrt\(1 - p2\) : p2;/.test(winSrc) &&
+    /const k = restoring \? 1 - travelled : travelled;/.test(winSrc) &&
+    // geometry must ride on the *progress towards the button*, or the minimize
+    // plays the restore curve (which is exactly the inversion that shipped)
+    /const x = tx \* k;/.test(winSrc) &&
+    /const sxc = 1 \+ \(sx - 1\) \* k;/.test(winSrc) &&
     /keyframes\.push\(\{ \.\.\.minStep\(i \/ STEPS, !win\.min\), offset: i \/ STEPS \}\)/.test(winSrc) &&
     /if \(win\.min\) keyframes\[keyframes\.length - 1\]\.visibility = "hidden";/.test(winSrc)
+);
+check(
+  "the maximize FLIP anchors the caption corner it declares, not the top-left",
+  /const anchorX = right[\s\S]{0,200}prevG\.left \+ prevG\.width\) - \(geom\.left \+ geom\.width\)/.test(winSrc) &&
+    !/translate\(\$\{dx\}px, \$\{dy\}px\) scale/.test(winSrc)
 );
 check(
   "a taskbar thumbnail appears on hover with no hover-intent timer",

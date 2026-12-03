@@ -1870,16 +1870,21 @@ export function reboot(opts: { safeMode?: boolean } = {}) {
  * secure desktop or a session change happens: logon, logoff, shutdown, restart,
  * UAC and the screen saver password prompt. `ms` is one half of the fade.
  */
-export function fadeThrough(mid: () => void, ms = 220) {
+export function fadeThrough(mid: () => void, ms = 220, hold = 90) {
   const token = Date.now();
   setState({ fade: { mode: "out", token }, startOpen: false, flyout: null, menu: null });
+  /* `hold` is the fully black beat DWM leaves between the two halves. The
+     screen swap happens *on* black, so the old session and the new one are
+     never on screen together — which is the whole point of the transition. */
   window.setTimeout(() => {
     mid();
-    const token2 = Date.now();
-    setState({ fade: { mode: "in", token: token2 } });
     window.setTimeout(() => {
-      if (state.fade?.token === token2) setState({ fade: null });
-    }, ms + 60);
+      const token2 = Date.now();
+      setState({ fade: { mode: "in", token: token2 } });
+      window.setTimeout(() => {
+        if (state.fade?.token === token2) setState({ fade: null });
+      }, ms + 60);
+    }, hold);
   }, ms);
 }
 
@@ -1913,8 +1918,11 @@ export function hibernate() {
 
 /** Power on after hibernation: winresume.exe replays the saved image. */
 export function resumeFromHibernate() {
-  if (!state.hibernated) return setState({ power: "boot" });
-  setState({ power: "resuming" });
+  if (!state.hibernated) {
+    fadeThrough(() => setState({ power: "boot" }), 200);
+    return;
+  }
+  fadeThrough(() => setState({ power: "resuming" }), 200);
 }
 
 /** The Simulate Power Button on the chassis / the power dialog's Hibernate. */
@@ -1958,7 +1966,9 @@ export function sleep() {
   fadeThrough(() => setState({ power: "sleep" }), 260);
 }
 export function wake() {
-  setState({ power: "locked" });
+  /* waking from sleep is a black screen coming back up: the display powers on
+     to black before the logon screen is painted */
+  fadeThrough(() => setState({ power: "locked" }), 260);
   playSys("logon");
 }
 export function lock() {

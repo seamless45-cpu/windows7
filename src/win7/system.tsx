@@ -13,7 +13,10 @@ import { Mystify, Text3D, Bubbles, Ribbons, Photos, BlueScreenSaver } from "./Sc
 import { LightningTapTap } from "./apps/Lightning";
 import { useAutoFocus } from "./softKeyboard";
 
-const LOGIN_BG = WALLPAPERS[0].css;
+/* Windows 7's logon screen does not use the desktop wallpaper: it uses the
+   minimal streak-and-grass backdrop Anderson and Attkisson drew alongside
+   Harmony, with the flag removed. */
+const LOGIN_BG = (WALLPAPERS.find((w) => w.key === "logon") || WALLPAPERS[0]).css;
 
 /**
  * Windows 7's indeterminate progress ring: eight small beads light up in
