@@ -5,6 +5,7 @@ import {
   runCommand, view, TaskbarBar, checkBattery, hibernate,
 } from "../store";
 import { Icon, nodeIcon } from "../icons";
+import { useBattery, effectiveBattery, batteryOverride, setBatteryOverride } from "../battery";
 import { FunFeatures } from "./FunFeatures";
 import { BSODSimulator } from "./BSODSim";
 import { IndexingOptions, ClearTypeTuner } from "./IndexingAndClearType";
@@ -231,6 +232,10 @@ function Firewall() {
 
 function Power() {
   const p = useStore((s) => s.settings.power);
+  /* Whether this device has a battery decides whether the battery UI exists at
+     all — a desktop PC shows none, exactly as Windows 7 does. */
+  const battery = useBattery();
+  const shown = effectiveBattery(p.batteryLevel ?? 100, p.charging ?? true);
   const plans: [string, string, string][] = [["balanced", "Balanced (recommended)", "Automatically balances performance with energy consumption on capable hardware."], ["saver", "Power saver", "Saves energy by reducing your computer's performance where possible."], ["high", "High performance", "Favors performance, but may use more energy."]];
   const times: [number, string][] = [[1, "1 minute"], [5, "5 minutes"], [10, "10 minutes"], [15, "15 minutes"], [30, "30 minutes"], [60, "1 hour"], [0, "Never"]];
   return (
@@ -260,14 +265,38 @@ function Power() {
         <p><Btn onClick={() => hibernate()}>Hibernate now</Btn> <Btn onClick={() => { setSettings({ power: { ...p, hibernate: !p.hibernate } }); }}>{p.hibernate ? "Run powercfg /hibernate off" : "Run powercfg /hibernate on"}</Btn></p>
         <p className="cp-desc">The command prompt equivalent is <code>powercfg /hibernate on</code> or <code>off</code>; <code>powercfg /a</code> lists the sleep states this PC reports.</p>
       </GroupBox>
-      {/* Windows 7 → Power Options → Change plan settings → Change advanced
-          power settings → Battery. The alarm levels are real settings, and
-          dropping the charge below them raises the matching program event. */}
-      <GroupBox title="Battery">
-        <p>Battery charge: <b>{p.batteryLevel ?? 100}%</b>{p.charging ? " (plugged in)" : " (on battery)"}</p>
-        <p><Slider value={p.batteryLevel ?? 100} min={0} max={100} onChange={(v) => { setSettings({ power: { ...p, batteryLevel: v } }); checkBattery(v, p.charging ?? true); }} /></p>
-        <p><Check checked={p.charging ?? true} onChange={(v) => setSettings({ power: { ...p, charging: v } })} label="Plugged in (charging)" /></p>
-        <p className="cp-desc">Low battery alarm at 10%, critical battery alarm at 5% — the Windows 7 defaults. Each plays its program event once until the charge recovers.</p>
+      {/*
+       * Windows 7 → Power Options → Change plan settings → Change advanced power
+       * settings → Battery. This whole group exists only on hardware with a
+       * battery: on a desktop tower Power Options has no Battery branch at all,
+       * and the plan settings read "Plugged in" only. `useBattery` asks the
+       * device, so the group now appears on a laptop and disappears on a
+       * desktop instead of always being there.
+       *
+       * The override at the bottom is not a Windows setting; it is here so a
+       * device the browser cannot identify (a VM, a laptop with the pack pulled)
+       * can still be told what it is.
+       */}
+      {battery.present ? (
+        <GroupBox title="Battery">
+          <p>Battery charge: <b>{shown.level}%</b>{shown.charging ? " (plugged in)" : " (on battery)"}</p>
+          <p><Slider value={shown.level} min={0} max={100} onChange={(v) => { setSettings({ power: { ...p, batteryLevel: v } }); checkBattery(v, p.charging ?? true); }} /></p>
+          <p><Check checked={shown.charging} onChange={(v) => setSettings({ power: { ...p, charging: v } })} label="Plugged in (charging)" /></p>
+          <p className="cp-desc">Low battery alarm at 10%, critical battery alarm at 5% — the Windows 7 defaults. Each plays its program event once until the charge recovers.</p>
+          <p className="cp-desc">Detected from {battery.source === "api" ? "this device's battery" : battery.source === "override" ? "the setting below" : "the type of device this browser reports"}.</p>
+        </GroupBox>
+      ) : (
+        <GroupBox title="Battery">
+          <p className="cp-desc">This PC has no battery, so Windows does not show a battery meter, a charge level or the battery alarms. The power plan below still applies.</p>
+        </GroupBox>
+      )}
+      <GroupBox title="Battery detection">
+        <p className="cp-desc">The battery settings above {battery.present ? "are" : "are not"} shown because this browser reports {battery.present ? "a battery" : "no battery"}. Choose what this PC is:</p>
+        <p>
+          <Radio checked={batteryOverride() === null} onChange={() => setBatteryOverride(null)} label="Detect automatically" />
+          <Radio checked={batteryOverride() === true} onChange={() => setBatteryOverride(true)} label="This PC has a battery" />
+          <Radio checked={batteryOverride() === false} onChange={() => setBatteryOverride(false)} label="This PC has no battery" />
+        </p>
       </GroupBox>
     </div>
   );

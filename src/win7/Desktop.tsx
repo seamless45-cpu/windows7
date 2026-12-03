@@ -195,18 +195,32 @@ export function Desktop() {
       cur = [it.key];
       setSel(cur);
     }
+    /*
+     * Desktop icons used to lose their double-click on a mouse while the same
+     * gesture worked on touch. Two things did it: the press took pointer
+     * capture on the desktop host (so every later mouse event was retargeted
+     * away from the icon), and selecting the icon replaced the node under the
+     * cursor before the second click. `dblclick` therefore fired on the desktop
+     * background, where nothing handles it. Touch worked only because its
+     * synthesised `dblclick` is dispatched at the remembered target rather than
+     * hit-tested. Capture is now taken only once the press is a drag.
+     */
     if (renaming) return;
     const sx = e.clientX, sy = e.clientY, sc = view.scale;
     let dragging = false;
     // capture keeps the drag alive if the pointer leaves the desktop or the
     // window mid-drag (it used to stop dead at the edge)
     const host = ref.current;
-    try { host?.setPointerCapture(e.pointerId); } catch { /* not capturable */ }
+    let captured = false;
     const els = () => cur.map((k) => ref.current?.querySelector(`[data-icon="${CSS.escape(k)}"]`) as HTMLElement | null).filter(Boolean) as HTMLElement[];
     const mv = (ev: PointerEvent) => {
       const dx = ev.clientX - sx, dy = ev.clientY - sy;
       if (!dragging && Math.abs(dx) + Math.abs(dy) < 5) return;
       dragging = true;
+      if (!captured) {
+        captured = true;
+        try { host?.setPointerCapture(e.pointerId); } catch { /* not capturable */ }
+      }
       els().forEach((el) => {
         el.style.transform = `translate(${dx / sc}px,${dy / sc}px)`;
         el.style.pointerEvents = "none";
@@ -217,7 +231,7 @@ export function Desktop() {
     const up = (ev: PointerEvent) => {
       window.removeEventListener("pointermove", mv);
       window.removeEventListener("pointerup", up);
-      try { host?.releasePointerCapture(e.pointerId); } catch { /* gone */ }
+      if (captured) { try { host?.releasePointerCapture(e.pointerId); } catch { /* gone */ } }
       const list = els();
       if (!dragging) {
         if (!multi && cur.length > 1) setSel([it.key]);

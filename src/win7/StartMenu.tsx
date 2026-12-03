@@ -533,7 +533,7 @@ export function StartMenu() {
           </button>
           <button className={"sm-arrow" + (pwr ? " on" : "")} onClick={() => setPwr(!pwr)}>▶</button>
           {pwr && (
-            <div className="ctx sm-pmenu" onPointerDown={(e) => e.stopPropagation()}>
+            <div className={"ctx sm-pmenu" + (settings.taskbar.pos === "top" ? " top" : "")} onPointerDown={(e) => e.stopPropagation()}>
               {/* Windows 7 order: Switch user, Log off, Lock, Restart, Sleep,
                   Hibernate, Shut down. The arrow menu always lists Hibernate as
                   its own entry when hiberfil.sys exists (it is the "Shut down"

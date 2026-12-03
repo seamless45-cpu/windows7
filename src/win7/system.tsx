@@ -61,21 +61,11 @@ export function BootScreen({ text, copy = "© Microsoft Corporation" }: { text?:
   const broken = useStore((s) => s.brokenDriver);
   const safeMode = useStore((s) => s.safeMode);
   const resuming = useStore((s) => s.power === "resuming");
-  const [stage, setStage] = useState(0);
-  /* Windows 7 shows "Resuming Windows" (with the small "Resuming Windows…"
-     line under the logo) when winresume restored hiberfil.sys, and "Starting
-     Windows" on a cold boot. */
+  /* Windows 7 shows "Resuming Windows" when winresume restored hiberfil.sys and
+     "Starting Windows" on a cold boot. */
   const label = text ?? (resuming ? "Resuming Windows" : "Starting Windows");
 
   const result = useMemo(() => bootKernel({ safeMode, brokenDriver: broken || undefined }), [safeMode, broken]);
-  const stages = BOOT_STAGES.filter((s) => s.stage !== "ready");
-
-  useEffect(() => {
-    if (!result.ok) return;
-    // advance one stage at a time so the diagnostics readout follows the log
-    const timers = stages.map((_, i) => window.setTimeout(() => setStage(i), i * 620));
-    return () => timers.forEach(clearTimeout);
-  }, [result.ok]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (result.ok) return;
@@ -85,20 +75,28 @@ export function BootScreen({ text, copy = "© Microsoft Corporation" }: { text?:
     return () => clearTimeout(t);
   }, [result]);
 
-  const cur = stages[Math.min(stage, stages.length - 1)];
-  const lines = result.lines.filter((l) => l.stage === cur.stage).map((l) => l.text);
-
+  /*
+   * What the screen actually is.
+   *
+   * It used to also print a live kernel readout in the corner — the winload /
+   * ntoskrnl / smss stage and its last log line — on the theory that the boot
+   * should show the kernel "really" starting. Retail Windows 7 does not do
+   * that: the screen is the flag, "Starting Windows", and the copyright line,
+   * and nothing else. The readout made the simulator look like a debug build,
+   * which is not the thing being simulated. The kernel still runs — the stage
+   * list still decides whether the boot succeeds and which driver fails — it
+   * just is not drawn over the logo.
+   *
+   * Clicking the screen used to jump straight to the logon screen, which made
+   * the boot skippable in a way the real one is not. The boot now lasts as long
+   * as the boot lasts; `PowerScreens` owns the timer that ends it.
+   */
   return (
-    <div className="boot" onClick={() => { if (result.ok) setState({ power: "login" }); }}>
+    <div className="boot" aria-busy={result.ok}>
       <BootAnimation />
       <div className="boot-text">{label}</div>
-      {resuming && <div className="boot-resume">Resuming from hibernation · winresume.exe restored the saved session</div>}
+      {resuming && <div className="boot-resume">Resuming from hibernation</div>}
       {safeMode && <div className="boot-safe">Safe Mode</div>}
-      {/* the real boot status: what the kernel is doing right now */}
-      <div className="boot-stage">
-        <span className="boot-stage-name">{cur.label}</span>
-        <span className="boot-stage-line">{lines[lines.length - 1] || ""}</span>
-      </div>
       <div className="boot-copy">{copy}</div>
     </div>
   );
