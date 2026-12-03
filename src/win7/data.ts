@@ -26,7 +26,9 @@ export const WALLPAPERS: { key: string; name: string; pack: string; css: string 
   { key: "geometric", name: "Geometry", pack: "Architecture", css: `url("${BASE}/wallpapers/geometric.jpg")` },
   { key: "characters", name: "Characters", pack: "Characters", css: `url("${BASE}/wallpapers/characters.jpg")` },
   { key: "colors", name: "Colours", pack: "Abstract", css: `url("${BASE}/wallpapers/colors.jpg")` },
-  { key: "harmony", name: "Harmony", pack: "Abstract", css: `url("${BASE}/wallpapers/harmony.jpg")` },
+  /* the logon backdrop: same hand, minimal streak-on-blue, no flag. Windows 7
+     ships it separately from the desktop's Harmony. */
+  { key: "logon", name: "Logon", pack: "Windows", css: `url("${BASE}/wallpapers/logon.jpg")` },
   { key: "aero", name: "Aero Glass", pack: "Abstract", css: "radial-gradient(ellipse 70% 60% at 30% 25%, rgba(120,210,255,.55), transparent 65%), radial-gradient(ellipse 60% 50% at 78% 78%, rgba(190,120,255,.42), transparent 68%), conic-gradient(from 150deg at 55% 60%, transparent 0 12%, rgba(255,255,255,.14) 15% 18%, transparent 22% 40%, rgba(255,255,255,.1) 44% 47%, transparent 52% 74%, rgba(255,255,255,.08) 78% 80%, transparent 85%), linear-gradient(140deg,#04122e 0%,#0b3f7e 45%,#1167b8 70%,#061a3c 100%)" },
   { key: "sunrise", name: "Sunrise", pack: "Abstract", css: hills("#3a2b6b", "#ffb46a", "#241a44", "#3f2c5c", "#fff0b8") },
   { key: "bluesolid", name: "Solid Blue", pack: "Solid", css: "linear-gradient(#1d5ba8,#1d5ba8)" },

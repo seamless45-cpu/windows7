@@ -20,20 +20,21 @@ const check = (name, ok, detail) => {
 };
 
 const soundTs = await readFile(path.join(root, "src/win7/sound.ts"), "utf8");
+const exists = async (rel) => {
+  try { await access(path.join(root, rel)); return true; } catch { return false; }
+};
 
-/* The 900 Hz tone. It is a generated asset, so the *recipe* ships with the repo
-   (scripts/make-buzz.py) and is checked alongside the file it wrote: the pitch,
-   the seamless loop length (a whole number of cycles, so the loop point is
-   sample-exact) and the peak. */
-const buzzPath = path.join(root, "public/sounds/default/ir_buzz.mp3");
-let buzzDur = 0, buzzHz = 0, buzzAmp = 0;
+/* The crash bed. Like the tone it replaced it is a generated asset, so the
+   *recipe* ships with the repo (`scripts/make-crash-loop.py`) and is checked
+   alongside the file it wrote: the file exists and loops sample-exactly, and
+   the recipe is built from the real Windows Default critical-stop clip rather
+   than from a sine. */
+const bedPath = path.join(root, "public/sounds/default/ir_crash_loop.mp3");
+let bedBytes = 0;
+let bedRecipe = "";
 try {
-  buzzDur = (await stat(buzzPath)).size / 6600;   // ~6600 bytes of MP3 per second here
-  const gen = await readFile(path.join(root, "scripts/make-buzz.py"), "utf8");
-  buzzHz = Number((gen.match(/HZ = (\d+)/) || [])[1]);
-  buzzAmp = Number((gen.match(/\* (0\.\d+), -1, 1/) || [])[1]);
-  /* the loop must be an integer number of cycles or it clicks every pass */
-  buzzDur = /assert N % \(SR \/\/ HZ\) == 0/.test(gen) ? 1.6 : 0;
+  bedBytes = (await stat(bedPath)).size;
+  bedRecipe = await readFile(path.join(root, "scripts/make-crash-loop.py"), "utf8");
 } catch { /* missing */ }
 
 /* --------------------------------------------------- event -> clip mapping */
@@ -185,15 +186,25 @@ check(
     /requestAnimationFrame\(reseek\)/.test(soundTs)
 );
 check(
-  "a 900 Hz tone loops under it",
-  /const BUZZ_HZ = 900;/.test(soundTs) &&
-    /ir_buzz\.mp3/.test(soundTs) &&
-    /crashVoices\.push\(buzz\)/.test(soundTs)
+  "a crash bed loops under it",
+  /const CRASH_BED = `\$\{BASE\}\/sounds\/default\/ir_crash_loop\.mp3`;/.test(soundTs) &&
+    /ir_crash_loop\.mp3/.test(soundTs) &&
+    /crashVoices\.push\(bed\)/.test(soundTs) &&
+    /bed\.loop = true;/.test(soundTs)
 );
 check(
-  "the 900 Hz clip is a real, seamless 900 Hz tone",
-  buzzDur > 1.2 && buzzHz === 900 && buzzAmp > 0.5,
-  `dur ${buzzDur.toFixed(2)} s, peak ${buzzHz.toFixed(0)} Hz, amp ${buzzAmp.toFixed(2)}`
+  "the crash bed is a real recording, not a synthesised tone",
+  bedBytes > 2000 &&
+    /ir_end\.mp3/.test(bedRecipe) &&
+    !/np\.sin\(2 \* np\.pi \* 900/.test(bedRecipe) &&
+    /round\(SR \* 0\.36\)/.test(bedRecipe),
+  `${bedBytes} bytes`
+);
+check(
+  "no 900 Hz / buzz asset survives anywhere",
+  !/BUZZ_HZ|ir_buzz/.test(soundTs) &&
+    !(await exists("public/sounds/default/ir_buzz.mp3")) &&
+    !(await exists("scripts/make-buzz.py"))
 );
 const storeSrc2 = await readFile(path.join(root, "src/win7/store.ts"), "utf8");
 check(
@@ -215,8 +226,8 @@ check(
   "the stuck buffer does not run through the scheme trim or the volume slider",
   /if \(snd\.muted\) return;/.test(soundTs) &&
     !/level\(\{ vol: [\d.]+ \}, src\.scheme\)/.test(soundTs) &&
-    /el\.volume = 0\.5;/.test(soundTs) &&
-    /buzz\.volume = 0\.85;/.test(soundTs)
+    /el\.volume = 0\.45;/.test(soundTs) &&
+    /bed\.volume = 0\.85;/.test(soundTs)
 );
 
 /* ------------------------------------------- Speech Recognition events wired */
