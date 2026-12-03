@@ -198,51 +198,64 @@ check(
 );
 check(
   "the captured ring is the DMA window: period-aligned, sample-exact, loopable",
-  /const PERIOD_MS = 5;/.test(soundTs) &&
-    /const REPEAT_HZ = 200;/.test(soundTs) &&
-    /function periodFrames\(rate: number\): number/.test(soundTs) &&
+  /const RING_MS = 90;/.test(soundTs) &&
+    /const PERIOD_MS = 5;/.test(soundTs) &&
+    /function ringFrames\(rate: number\): number/.test(soundTs) &&
+    /return period \* periods;/.test(soundTs) &&
     /Math\.floor\(\(pcm\.at \* pcm\.rate\) \/ frames\) \* frames/.test(soundTs) &&
     /function wavBytes\(samples: Float32Array, rate: number\): Blob/.test(soundTs) &&
     /el\.loop = true;/.test(soundTs)
 );
 /*
- * The sound has to *be* a buzz, and that is a measurable claim rather than a
- * matter of taste. A driver's period is a few milliseconds; replayed by a stuck
- * DMA it repeats at a couple of hundred hertz, so nearly all of the energy lands
- * on harmonics of the repeat rate and the ear hears a buzz. The previous build
- * captured 60 ms, which repeats at 16.7 Hz — a slow warble, which is exactly why
- * it did not sound like a bug check. These assert the numbers either side of the
- * line that separates the two.
+ * The ring length is the stutter rate, and that is the whole character of the
+ * sound — but the accounts of the real thing disagree about it, so this is one
+ * of the few places where the number was settled by listening rather than by
+ * deriving it.
+ *
+ * The line that matters is between a *stutter* and a *tone*. A ring of a period
+ * or two repeats at 200 Hz with nearly all of its energy on harmonics of the
+ * repeat rate: measurably a musical tone, which is the synthetic buzz this
+ * project has twice been told not to ship. A ring of tens of milliseconds still
+ * repeats fast enough to grind, slow enough that the fragment is recognisable.
+ * 90 ms sits there at ~11 repeats a second; the 5 ms ring shipped before it did
+ * not, and was rejected on listening.
  */
-const periodHz = (ms) => 1000 / ms;
+const repeatHz = (ms) => 1000 / ms;
 check(
-  "the repeat rate is a buzz, not a warble (the old 60 ms ring was the bug)",
-  periodHz(5) >= 150 &&
-    periodHz(5) <= 400 &&
-    periodHz(60) < 30 &&
-    /const PERIOD_MS = 5;/.test(soundTs) &&
-    !/const RING_MS = 20;/.test(soundTs) &&
-    /const PERIOD_MS = 5;[\s\S]{0,200}const REPEAT_HZ = 200;/.test(soundTs),
-  `${periodHz(5)} Hz vs ${periodHz(60)} Hz`
+  "the ring stutters at ~11 Hz rather than ringing at a pitch",
+  Math.round(repeatHz(90)) === 11 &&
+    repeatHz(90) < 20 &&
+    repeatHz(90) > 5 &&
+    /const RING_MS = 90;/.test(soundTs) &&
+    !/const PERIOD_MS = 5;\s*\/\*\* What the fragment repeats at/.test(soundTs),
+  `${repeatHz(90).toFixed(1)} Hz`
 );
 check(
-  "the fragment is a whole number of frames per period, so every seam is identical",
-  /if \(rate % n === 0\) return n;/.test(soundTs) &&
-    /for \(let n = base; n < base \+ 24; n\+\+\)/.test(soundTs)
+  "the ring is an exact whole number of the driver's periods",
+  /const periods = Math\.max\(1, Math\.round\(RING_MS \/ PERIOD_MS\)\);/.test(soundTs) &&
+    /const period = Math\.max\(1, Math\.round\(\(rate \* PERIOD_MS\) \/ 1000\)\);/.test(soundTs)
 );
 check(
-  "the played file is the period tiled, so a media element's loop is stable",
-  /const TILE_MS = 500;/.test(soundTs) &&
-    /const reps = Math\.max\(1, Math\.round\(\(TILE_MS \/ 1000\) \* rate \/ acc\.length\)\);/.test(soundTs) &&
-    /tiled\.set\(acc, r \* acc\.length\);/.test(soundTs),
-  "a 5 ms file cannot be looped by the media pipeline without gapping"
+  "the played file is the ring tiled, so a media element's loop is stable",
+  /const TILE_MS = 2000;/.test(soundTs) &&
+    /const reps = Math\.max\(1, Math\.round\(\(\(TILE_MS \/ 1000\) \* rate\) \/ n\)\);/.test(soundTs) &&
+    /tiled\.set\(acc, r \* n\);/.test(soundTs),
+  "a 90 ms file cannot be looped by the media pipeline without gapping"
 );
 check(
-  "the buffer is AC-coupled and driven into the amplifier's clipper",
-  /acc\[i\] - mean/.test(soundTs) &&
-    /Math\.max\(-1, Math\.min\(1, v\)\)/.test(soundTs) &&
-    /const AMP_GAIN = 1\.8;/.test(soundTs) &&
-    /function lowpass\(x: Float32Array, rate: number, cutoff: number\)/.test(soundTs)
+  "the hardware's artifacts are in the buffer, not layered under it",
+  /const RAIL_DROOP = 0\.55;/.test(soundTs) &&
+    /const CODEC_NOISE = 0\.012;/.test(soundTs) &&
+    /acc\[i\] \+= \(Math\.random\(\) \* 2 - 1\) \* CODEC_NOISE;/.test(soundTs) &&
+    /const rail = 1 - RAIL_DROOP \* Math\.pow\(t, 1\.6\);/.test(soundTs) &&
+    /const AMP_GAIN = 1\.8;/.test(soundTs)
+);
+check(
+  "the analog path is still in circuit: AC coupling and reconstruction",
+  /function bandLimit\(x: Float32Array, rate: number\): Float32Array/.test(soundTs) &&
+    /const AC_COUPLING_HZ = 90;/.test(soundTs) &&
+    /const RECONSTRUCTION_HZ = 7000;/.test(soundTs) &&
+    /acc\[i\] = Math\.max\(-1, Math\.min\(1, v\)\)/.test(soundTs)
 );
 check(
   "silence in, silence out — no stock crash effect is played",
