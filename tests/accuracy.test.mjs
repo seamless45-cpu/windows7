@@ -185,5 +185,57 @@ for (const f of mustExist) {
   check(`file exists: ${f}`, ok);
 }
 
+/*
+ * ------------------------------------------------ Aero glass without the cost
+ *
+ * `backdrop-filter` re-samples and re-blurs the backdrop every frame a window
+ * moves, so it is the most expensive thing a window can ask a compositor for.
+ * The glass is kept, but on a budget: one small-radius blur on a shared custom
+ * property, no second `saturate()` pass, the blur clipped to the window with
+ * `contain: paint`, and none of it while a window is animating. A future change
+ * that reintroduces a 14px double pass would show up here.
+ */
+const aeroCss = await read("src/app/win7.css");
+const blurRadii = [...css.matchAll(/backdrop-filter:\s*var\(--aero-blur\)/g)].length;
+const hardRadii = [...aeroCss.matchAll(/backdrop-filter:\s*blur\((\d+)px\)/g)].map((m) => Number(m[1]));
+check(
+  "glass uses one shared, small blur radius",
+  /--aero-blur:\s*blur\(4px\)/.test(aeroCss) && blurRadii >= 1,
+  `${blurRadii} rule(s) on the shared variable`
+);
+check(
+  "no component re-declares its own larger blur",
+  hardRadii.length === 0,
+  hardRadii.length ? `found blur(${hardRadii.join("px, ")}px)` : ""
+);
+check(
+  "the blur does not stack a second saturate pass",
+  !/backdrop-filter:[^;]*saturate/.test(aeroCss)
+);
+check(
+  "the glass is clipped to its own box",
+  /backdrop-filter:\s*var\(--aero-blur\)[\s\S]{0,200}contain:\s*paint/.test(aeroCss)
+);
+check(
+  "nothing re-blurs mid-animation",
+  /\.win\.closing,[\s\S]{0,120}backdrop-filter:\s*none !important/.test(aeroCss)
+);
+check(
+  "the glass respects a request for reduced transparency",
+  /prefers-reduced-transparency:\s*reduce/.test(aeroCss)
+);
+
+/* The bug check is a stopped machine, not an animation: no filter work and no
+   running animations on the stop screen while it is up. */
+const sysSrc = await read("src/win7/system.tsx");
+check(
+  "the stop screen runs no animations and no filters",
+  /className="bsod"/.test(sysSrc) && !/\.bsod[\s\S]{0,200}(animation|filter)/.test(aeroCss)
+);
+check(
+  "the dump counter climbs at a real pace, not in a second",
+  /setPct\(\(n\) => \(n >= 100 \? 100 : n \+ 1\)\), 160/.test(sysSrc)
+);
+
 console.log(failures ? `\n${failures} check(s) failed` : "\nall checks passed");
 process.exit(failures ? 1 : 0);

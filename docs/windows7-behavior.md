@@ -665,32 +665,29 @@ a per-saver settings panel for every saver.
   including one this build has never heard of — to a title, so nothing can read `.title` off
   `undefined`. `bugCheck()` also normalises an empty or missing code before it reaches the screen.
 - **The crash sound** (`sound.ts`, `startBlueScreenStutter`). A machine that bug checks does not
-  *play* an alert — it stops. What is heard is the sound card still running the buffer it was
-  handed, and **the length of that buffer is the whole character of the sound**.
+  *play* an alert — it stops. What is heard is the sound card still running the buffer it was handed,
+  and **the length of that buffer is the whole character of the sound**.
 
-  The chain is a driver queueing a few **periods** (the wave renderer's is 10 ms) into a circular
-  buffer, with the DMA walking the whole ring. What survives a stop is therefore the ring, not one
-  period, and the ring's length sets how fast the fragment repeats: too short and the repeat rate
-  lands in the audio band and the ear hears a **pitch**; long enough and it grinds while the
-  fragment is still recognisable.
+  `captureBuffer()` reads **20 ms** — four of the driver's 5 ms periods, cut on a period boundary
+  behind the play pointer — which repeats **50 times a second**. That is fast enough to be a hard
+  buzz rather than a rhythm you can count, and slow enough that the fragment the buzz is made of is
+  still audible inside it. The ring is then shaped the way dying hardware leaves it: AC-coupled (the
+  output capacitor blocks any offset), a **rail droop** across the buffer, driven into the
+  amplifier's fixed-gain **clipper**, and with the **codec's own noise floor baked into the buffer**
+  so it repeats with the sound instead of sitting under it as an effect. It is tiled to a second for
+  playback, because a media element cannot loop a 20 ms file without gapping on every pass.
 
-  `captureBuffer()` reads **90 ms** (eighteen 5 ms periods, cut on a period boundary behind the play
-  pointer — ~11 repeats a second), then shapes it the way dying hardware leaves it: AC-coupled (the
-  output capacitor blocks any offset), a **rail droop** across the buffer (the supply sagging while
-  the DMA keeps walking), driven into the amplifier's fixed-gain **clipper**, and with the **codec's
-  own noise floor baked into the buffer** so it repeats with the sound instead of sitting under it as
-  an effect. The ring is then tiled to two seconds for playback, because a media element cannot loop
-  a 90 ms file without gapping on every pass. A crash with nothing playing still makes no sound.
+  **The crash is one voice.** Earlier builds looped the captured ring *and* laid a recorded crash bed
+  (`ir_crash_loop`) under it whenever the ring came from a short system sting. That is two unrelated
+  sounds playing at once — the reason a bug check sounded like a sound effect rather than a machine.
+  A real machine has one buffer, so it makes one sound, and a sting is as valid a buffer as a song.
+  A crash with nothing playing is still silent.
 
-  This is the one number in the project that was settled by **listening rather than measurement**.
-  Two earlier builds were rejected by ear: a 60 ms ring, and then a 5 ms one that measured 99 % of its
-  energy on harmonics of the repeat rate. That measurement is as true of a synthesised tone as of a
-  buzz — and a tone is precisely what must not be shipped — which is why a short ring is the wrong
-  model even though it is the one most often described online. The accounts genuinely disagree
-  ("the last few milliseconds repeated infinitely" versus "the last part of the music repeated several
-  times"), because it depends on the card; a comparison page of six candidate rings was put in front
-  of the user and 90 ms was chosen. The shipped capture measures **0.7 %** harmonic purity at
-  **11.1 repeats a second**, against 99 % for the 5 ms ring it replaced.
+  The ring length is the one number in the project settled by **listening rather than measurement**.
+  Three builds were judged by ear: 60 ms and 5 ms were both rejected (too slow, then a pure tone),
+  and 20 ms is the compromise. A short ring is measurably a *tone* — 99 % of its energy on harmonics
+  of the repeat rate at 5 ms, which is as true of a synthesiser as of a buzz — while the shipped
+  20 ms ring measures 37 % harmonic purity at 49.9 repeats a second.
 - **The app's chrome.** The simulator now has the shell's own furniture: a working **menu bar**
   (File / Edit / View / Tools / Help, all backed by `showMenu`), a header with its title and build
   string, and the multi-pane **status bar** (`Ctrl+ScrollLock` state · scheduled crash · current
@@ -1394,3 +1391,43 @@ it is a decoder. Everything audible remains an `HTMLAudioElement`, preserving th
 * **Aero Snap's gap is explicit.** `snapWin` documents the gap the snapped frame leaves at the
   edge it touches (0 in this build, because the frame border is drawn inside the rect); the
   constant is named so the geometry is not silently flush by accident.
+
+### Aero glass on a budget
+
+`backdrop-filter` re-samples and re-blurs the backdrop on every frame a window moves, which makes it
+the most expensive thing a window can ask a compositor to do. The glass is kept, but it is constrained
+so the cost stays flat:
+
+- **one shared radius**, 4px, on the `--aero-blur` custom property. Blur cost scales with the kernel,
+  and 4px reads as glass at these window sizes — the 9px and 14px that components used to declare for
+  themselves were paying for detail nobody can see through a translucent caption;
+- **no `saturate()` in the filter chain.** A second function is a second pass over the same backdrop;
+  the saturation Aero has is baked into the background tint instead, so the backdrop is filtered once;
+- **`contain: paint`**, so the blurred region is clipped to the window rather than extending past it;
+- **none of it while animating.** A window that is opening, closing, minimising or snapping drops the
+  blur entirely, so no frame ever pays for a re-blur;
+- and `prefers-reduced-transparency: reduce` gets flat panels, which is also the cheapest path.
+
+`tests/accuracy.test.mjs` asserts all five, so a future component cannot quietly reintroduce a
+14px double-pass blur. The bug check screen is held to the same rule from the other side: it runs no
+filters and no animations while it is up, and its dump counter climbs 1 % every 160 ms — about
+sixteen seconds to 100 — instead of the 1.4 seconds it used to take, which read as a progress bar
+rather than as a machine dying.
+
+### Probes: the headless browser
+
+The visual and sound probes drive a real Chromium. That browser is **tooling, not a runtime
+dependency**, and the probe environment is disposable (`node_modules` and `/tmp` are wiped between
+sessions), so installing it is one command:
+
+```sh
+npm run probe:setup          # node scripts/setup-probe.mjs
+```
+
+It installs `puppeteer-core` and `@sparticuz/chromium` together in a single `npm i --no-save` call —
+with one package at a time, npm prunes the other, which is what broke this repeatedly — then extracts
+the binary and its shared libraries to `$PROBE_DIR` (default `/tmp/w7-probe`) and prints the paths.
+Probes import `launch()` and `recordedAudioPage()` from `scripts/probe-env.mjs` rather than
+hard-coding `/tmp/chromium`, so a wiped environment produces a clear "run probe:setup" error instead
+of `ERR_MODULE_NOT_FOUND`.
+

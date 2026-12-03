@@ -130,10 +130,50 @@
 
 /* Aero's DWM animations are linear (no easing curve) and 250 ms long. */
 .win.changing { will-change: transform; }
-.glass .win { backdrop-filter: blur(9px) saturate(1.4); -webkit-backdrop-filter: blur(9px) saturate(1.4); }
-/* During open/close/minimize animations, drop the expensive backdrop-filter blur so
-   the compositor doesn't have to re-blur the background every frame. */
-.win.closing, .win.min, .win.changing { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }
+/*
+ * Aero glass, kept cheap on purpose.
+ *
+ * `backdrop-filter` is the single most expensive thing a window can ask a
+ * compositor to do: the backdrop is re-sampled and re-blurred every frame the
+ * window moves. Three choices keep the look without paying for it:
+ *
+ *  1. **a small radius.** Blur cost scales with the kernel, and 4px reads as
+ *     glass at these sizes. The old 9-14px was paying for detail nobody sees
+ *     through a translucent caption.
+ *  2. **no `saturate()`.** A second filter function is a second pass over the
+ *     same backdrop. The saturation Aero has is baked into the tint below, so
+ *     the backdrop is filtered once instead of twice.
+ *  3. **`contain: paint`.** The blurred area is clipped to the window, so the
+ *     compositor never processes backdrop pixels outside it (this matters most
+ *     near the screen edges, where the blur used to extend past the desktop).
+ *
+ * The animation rules below drop even that while a window is moving, so no
+ * frame ever pays for a re-blur.
+ */
+.glass .win, .glass .taskbar, .glass .start-menu, .glass .thumbs, .glass .gadget, .alttab-box {
+  --aero-blur: blur(4px);
+  -webkit-backdrop-filter: var(--aero-blur);
+  backdrop-filter: var(--aero-blur);
+  contain: paint;
+}
+/* Aero's warm, saturated tint. Doing it in the background keeps the filter
+   chain to a single blur pass. */
+.glass .win { background-color: rgba(228, 240, 255, .42); }
+.glass .taskbar { background-color: rgba(26, 52, 92, .58); }
+.glass .start-menu { background-color: rgba(24, 44, 78, .66); }
+/* During any transform animation, drop the re-blur entirely: the compositor
+   works on a cached layer and nothing re-samples the backdrop. */
+.win.closing, .win.min, .win.changing,
+.start-menu.open, .thumbs.animating {
+  backdrop-filter: none !important; -webkit-backdrop-filter: none !important;
+}
+/* A user who has asked the OS for less transparency gets flat panels. */
+@media (prefers-reduced-transparency: reduce) {
+  .glass .win, .glass .taskbar, .glass .start-menu, .glass .thumbs, .glass .gadget, .alttab-box {
+    backdrop-filter: none; -webkit-backdrop-filter: none;
+    background-color: rgba(32, 58, 98, .92);
+  }
+}
 /* Aero glass: a vertical sheen on the top half of the frame, the diagonal
    reflection band across the caption, and a bright 1 px rim — three layers, the
    same structure DWM draws. The client area sits above all of it. */
@@ -283,7 +323,7 @@
    but it does so instantly, and hover/press states are drawn immediately: the
    only animation left anywhere on the bar is the balloon tip. */
 .taskbar { position: absolute; z-index: 10000; display: flex; align-items: stretch; color: #fff; transition: none; background: linear-gradient(rgba(var(--gc), calc(var(--ga) * .3)), rgba(var(--gc), calc(var(--ga) * .3))), linear-gradient(180deg, rgba(200,222,250,.5) 0, rgba(90,128,184,.42) 22%, rgba(22,46,92,.62) 52%, rgba(12,30,70,.78) 100%); box-shadow: inset 0 1px 0 rgba(255,255,255,.55), inset 0 0 0 1px rgba(0,0,0,.35); }
-.glass .taskbar { backdrop-filter: blur(10px) saturate(1.3); -webkit-backdrop-filter: blur(10px) saturate(1.3); will-change: transform; }
+.glass .taskbar { will-change: transform; }
 .noglass .taskbar { background: linear-gradient(#4b78b4, #223f6b); }
 .theme-classic .taskbar { background: #d4d0c8; color: #000; box-shadow: inset 0 2px 0 #fff, inset 0 1px 0 #d4d0c8; }
 .theme-classic .tray-clock, .theme-classic .tb-tray { color: #000; text-shadow: none; }
@@ -379,7 +419,7 @@
 /* Aero thumbnails fade in and the strip grows in height; the tiles do not
    slide or stagger. */
 @keyframes thumbin { from { opacity: 0; } to { opacity: 1; } }
-.glass .thumbs { backdrop-filter: blur(10px); will-change: transform, opacity; }
+.glass .thumbs { will-change: transform, opacity; }
 .thumbs { animation: none; }
 @keyframes thumbin {
   from { opacity: 0; backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }
@@ -492,8 +532,8 @@
    is exactly the hitch that made opening Start feel sluggish. It is simply
    there, and simply gone. */
 .start-menu { position: absolute; z-index: 10003; width: 424px; height: 540px; max-width: 100%; max-height: 100%; display: flex; padding: 6px; border-radius: 9px; background: rgba(var(--gc), .6); box-shadow: 0 0 0 1px rgba(0,0,0,.65), inset 0 0 0 1px rgba(255,255,255,.55), 0 10px 28px rgba(0,0,0,.6); visibility: hidden; opacity: 0; transform: scale(calc(.985 * var(--sm-scale, 1))); transform-origin: bottom left; transition: none; }
-.glass .start-menu { backdrop-filter: blur(12px) saturate(1.4); -webkit-backdrop-filter: blur(12px) saturate(1.4); will-change: transform, opacity; }
-/* Drop backdrop-filter blur while the Start menu is animating open so the
+.glass .start-menu { will-change: transform, opacity; }
+/* Drop the blur while the Start menu is animating open so the
    compositor doesn't re-blur the background every frame of the transition. */
 .start-menu.open { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }
 .noglass .start-menu { background: linear-gradient(#5f8fd0, #3a68a8); }
@@ -844,7 +884,7 @@ textarea.w7input { height: auto; padding: 3px; }
 .power-btn { background: none; border: 2px solid #3a5; border-radius: 50%; width: 64px; height: 64px; display: flex; align-items: center; justify-content: center; }
 .power-btn:hover { box-shadow: 0 0 14px #3a5; }
 .alttab { position: absolute; inset: 0; z-index: 30000; display: flex; align-items: center; justify-content: center; background: rgba(0,0,0,0); }
-.alttab-box { padding: 24px 28px 18px; border-radius: 7px; background: rgba(255,255,255,.72); box-shadow: 0 0 0 1px rgba(0,0,0,.55), inset 0 0 0 1px rgba(255,255,255,.9), 0 16px 40px rgba(0,0,0,.55); backdrop-filter: blur(14px); text-align: center; will-change: transform, opacity; }
+.alttab-box { padding: 24px 28px 18px; border-radius: 7px; background: rgba(255,255,255,.72); box-shadow: 0 0 0 1px rgba(0,0,0,.55), inset 0 0 0 1px rgba(255,255,255,.9), 0 16px 40px rgba(0,0,0,.55); text-align: center; will-change: transform, opacity; }
 /* Reduce backdrop-filter blur during Alt+Tab switcher fade-in to avoid
    per-frame re-blur cost while the switcher slides up. */
 @keyframes altab-in {
@@ -860,7 +900,7 @@ textarea.w7input { height: auto; padding: 3px; }
 
 /* ---------- gadgets ---------- */
 .gadget { position: absolute; border-radius: 10px; color: #fff; text-shadow: 0 1px 2px rgba(0,0,0,.7); background: linear-gradient(rgba(30,50,90,.5), rgba(10,25,60,.6)); border: 1px solid rgba(255,255,255,.45); box-shadow: 0 4px 14px rgba(0,0,0,.45), inset 0 0 0 1px rgba(255,255,255,.12); display: flex; align-items: center; justify-content: center; touch-action: none; }
-.glass .gadget { backdrop-filter: blur(5px); will-change: transform; }
+.glass .gadget { will-change: transform; }
 .g-clock, .g-cpu { background: transparent; border-color: transparent; box-shadow: none; backdrop-filter: none !important; }
 .g-chrome { position: absolute; right: -22px; top: 2px; display: none; flex-direction: column; gap: 2px; }
 .gadget:hover .g-chrome { display: flex; }
