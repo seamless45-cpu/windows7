@@ -275,6 +275,35 @@
 .rz-e { right: -3px; top: 10px; bottom: 10px; width: 7px; cursor: ew-resize; } .rz-w { left: -3px; top: 10px; bottom: 10px; width: 7px; cursor: ew-resize; }
 .rz-ne { right: -4px; top: -4px; width: 12px; height: 12px; cursor: nesw-resize; } .rz-nw { left: -4px; top: -4px; width: 12px; height: 12px; cursor: nwse-resize; }
 .rz-se { right: -4px; bottom: -4px; width: 12px; height: 12px; cursor: nwse-resize; } .rz-sw { left: -4px; bottom: -4px; width: 12px; height: 12px; cursor: nesw-resize; }
+
+/*
+ * Resizing on a touch screen.
+ *
+ * The handles above are sized for a pointer: 7 px along each edge and a 12 px
+ * corner, which is correct with a mouse and impossible with a finger — a
+ * fingertip covers roughly 40 CSS px, so a 7 px strip is a miss far more often
+ * than a hit. They are widened on coarse pointers only (never on a mouse, where
+ * a fat handle would steal clicks from the window frame):
+ *
+ *  - each edge gets a 20 px band that overlaps the frame, giving a 40 px
+ *    combined target at the corners;
+ *  - the corner handles become 44 px, the usual minimum touch target;
+ *  - the bands are pulled outside the window so they never cover the client
+ *    area's scrollbars or the caption buttons.
+ *
+ * Nothing here changes the mouse hit areas, so desktop behaviour is untouched.
+ */
+@media (pointer: coarse) {
+  .rz-n, .rz-s { height: 20px; left: 20px; right: 20px; }
+  .rz-n { top: -10px; } .rz-s { bottom: -10px; }
+  .rz-e, .rz-w { width: 20px; top: 20px; bottom: 20px; }
+  .rz-e { right: -10px; } .rz-w { left: -10px; }
+  .rz-ne, .rz-nw, .rz-se, .rz-sw { width: 44px; height: 44px; }
+  .rz-ne { right: -18px; top: -18px; } .rz-nw { left: -18px; top: -18px; }
+  .rz-se { right: -18px; bottom: -18px; } .rz-sw { left: -18px; bottom: -18px; }
+  /* A resize must not scroll the page behind it. */
+  .rz { touch-action: none; }
+}
 .crash { display: flex; gap: 14px; padding: 20px; background: #fff; align-items: flex-start; }
 .crash p { margin: 6px 0 12px; }
 
@@ -580,7 +609,45 @@
 .sm-shut { display: flex; align-items: center; justify-content: center; gap: 6px; flex: 1; height: 28px; padding: 0 14px; color: #fff; font: 12px "Segoe UI", Tahoma, sans-serif; border: 1px solid rgba(0,0,0,.65); border-radius: 3px 0 0 3px; background: linear-gradient(#6b7c93, #34455f 48%, #1f2f49 52%, #38506f); text-shadow: 0 1px 1px #000; box-shadow: inset 0 0 0 1px rgba(255,255,255,.25); }
 .sm-arrow { width: 20px; height: 28px; padding: 0; color: #fff; font-size: 9px; border: 1px solid rgba(0,0,0,.65); border-left: none; border-radius: 0 3px 3px 0; background: linear-gradient(#6b7c93, #34455f 48%, #1f2f49 52%, #38506f); box-shadow: inset 0 0 0 1px rgba(255,255,255,.25); }
 .sm-shut:hover, .sm-arrow:hover, .sm-arrow.on { background: linear-gradient(#8fb4e0, #4c78b6 48%, #2c5a9c 52%, #5d8fd0); }
-.sm-pmenu { position: absolute; right: 0; bottom: 30px; width: 160px; }
+/*
+ * The power button's arrow menu.
+ *
+ * It used to be clipped. `.sm-power` is 28 px tall, the menu hangs above it at
+ * `bottom: 30px`, and `.start-menu` is a fixed 540 px box — so on a short
+ * viewport, or with the taskbar at the top (where the menu grows downward from
+ * an origin at the top), the last entries fell outside the Start menu's bounds
+ * and were cut off. The menu now flips to whichever side has room, scrolls if
+ * the window is really short, and is never the thing that loses an entry the
+ * user is reaching for: Restart and Shut down are the two entries that matter
+ * most on this menu.
+ */
+/* `.sm-pmenu` also carries `.ctx`, which is a *relative-positioned* context
+   menu for the desktop — it has to be re-anchored here, hence the two-class
+   selectors. Without this the menu lays itself out in flow inside the power
+   strip and spills out of the right edge of the Start menu. */
+.ctx.sm-pmenu {
+  /* `fixed` anchors to the Start menu, which carries the entry transform and
+     therefore becomes the containing block — exactly the box the menu should
+     hang off. It lines up with the arrow button's right edge. */
+  position: fixed; right: 12px; bottom: 46px; top: auto; left: auto;
+  width: 176px; min-width: 0; z-index: 30;
+  max-height: calc(100% - 96px); overflow-y: auto; overscroll-behavior: contain;
+}
+/* taskbar on top: hang the menu below the power button instead, where there is
+   room; its own max-height keeps it inside the viewport either way */
+.ctx.sm-pmenu.top, .ctx.sm-pmenu.tb-top { bottom: auto; top: 46px; }
+@media (max-height: 620px) { .ctx.sm-pmenu { width: 160px; } }
+/* On a phone the Start menu itself is only ~350 px tall, so seven 22 px rows do
+   not fit above the button no matter where the menu is anchored. The menu then
+   gets the full height between the top of the screen and the power strip, and
+   scrolls with a finger — every command stays reachable, which is the point. */
+@media (max-height: 560px), (pointer: coarse) {
+  .ctx.sm-pmenu { max-height: min(300px, calc(100% - 60px)); }
+  .ctx.sm-pmenu .ctx-item { height: 26px; }
+}
+/* The menu is positioned against the viewport (see above) so that neither the
+   Start menu's own box nor a neighbouring column can clip it. */
+.sm-power { z-index: 30; }
 
 /* ---------- context menu ---------- */
 .ctx-host { position: absolute; z-index: 20000; }
@@ -868,13 +935,57 @@ textarea.w7input { height: auto; padding: 3px; }
 .orb-spin i { position: absolute; left: 14px; top: 14px; width: 8px; height: 8px; border-radius: 50%; background: #fff; transform-origin: 4px 4px; animation: spinfade 1s linear infinite; opacity: .15; box-shadow: 0 0 6px #8cf; }
 @keyframes spinfade { 0% { opacity: 1; } 100% { opacity: .1; } }
 .boot { position: absolute; inset: 0; z-index: 100001; background: #000; display: flex; flex-direction: column; align-items: center; justify-content: center; color: #fff; gap: 10px; cursor: default; overflow: hidden; }
-/* --- Windows 7 boot animation (four balls of light forming the flag) --- */
-.boot-anim { position: relative; width: 200px; height: 200px; margin-bottom: 6px; }
-.boot-anim.formed { animation: boot-pulse 3s ease-in-out infinite; }
-@keyframes boot-pulse { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.02); } }
-.boot-glow { position: absolute; left: 50%; top: 50%; width: 220px; height: 220px; margin: -110px 0 0 -110px; border-radius: 50%; background: radial-gradient(circle, rgba(255,255,255,.6) 0%, rgba(120,190,255,.25) 40%, rgba(0,0,0,0) 75%); filter: blur(10px); }
-.boot-flag { position: absolute; inset: 0; }
-.boot-orb { position: absolute; left: 50%; top: 50%; border-radius: 50%; will-change: transform, width, height, box-shadow; }
+/* --- Windows 7 boot animation (four balls of light forming the flag) ---
+ *
+ * CSS-only, because this screen runs on every boot and the machine is supposed
+ * to be busy with nothing but the kernel. Two animations, both on the
+ * compositor: the panes drift in and settle, then the flag breathes. Nothing
+ * touches layout after the first frame.
+ */
+.boot-anim { position: relative; width: 240px; height: 168px; margin-bottom: 20px; }
+/* the soft halo behind the flag, the same shape the real screen has */
+.boot-halo {
+  position: absolute; left: 50%; top: 50%; width: 300px; height: 220px;
+  margin: -110px 0 0 -150px; border-radius: 50%;
+  background: radial-gradient(ellipse, rgba(150, 205, 255, .22) 0%, rgba(90, 150, 255, .10) 45%, rgba(0, 0, 0, 0) 72%);
+  animation: boot-halo 4.2s ease-in-out infinite;
+}
+.boot-flag { position: absolute; inset: 0; animation: boot-breathe 4.2s ease-in-out infinite; }
+/* Each pane is a rounded square of light that starts off to one side and
+   settles into its quarter of the flag. */
+.boot-pane {
+  position: absolute; width: 46%; height: 46%;
+  left: calc(50% + var(--x) * 25%); top: calc(50% + var(--y) * 25%);
+  margin: -23% 0 0 -23%;
+  border-radius: 22%;
+  animation: boot-drift 1.15s cubic-bezier(.22, .9, .3, 1) both,
+             boot-pane-glow 4.2s ease-in-out var(--delay) infinite;
+  animation-delay: var(--delay), calc(1150ms + var(--delay));
+  will-change: transform, opacity;
+}
+@keyframes boot-drift {
+  from { opacity: 0; transform: translate(var(--x) * 90%, var(--y) * 90%) scale(.55); filter: blur(1px); }
+  60%  { opacity: 1; }
+  to   { opacity: 1; transform: none; filter: none; }
+}
+/* the pane's own glow, out of phase with its neighbours so the flag shimmers */
+@keyframes boot-pane-glow {
+  0%, 100% { filter: brightness(1); }
+  50%      { filter: brightness(1.14); }
+}
+@keyframes boot-breathe {
+  0%, 100% { transform: scale(1); }
+  50%      { transform: scale(1.035); }
+}
+@keyframes boot-halo {
+  0%, 100% { opacity: .55; }
+  50%      { opacity: 1; }
+}
+/* A user who asked for less motion gets the settled flag and nothing moving. */
+@media (prefers-reduced-motion: reduce) {
+  .boot-halo, .boot-flag, .boot-pane { animation: none !important; }
+  .boot-pane { transform: none; opacity: 1; }
+}
 .boot-text { font-size: 20px; font-weight: 300; letter-spacing: .4px; color: #fff; font-family: "Segoe UI Light", "Segoe UI", Tahoma, sans-serif; margin-top: 8px; text-shadow: 0 0 10px rgba(255,255,255,.3); }
 .boot-copy { position: absolute; bottom: 26px; font-size: 12px; color: #c8c8c8; }
 @keyframes orbin { from { opacity: 1; } to { opacity: 0; transform: translate(40px, -10px) scale(.2); } }
@@ -1165,17 +1276,10 @@ textarea.w7input { height: auto; padding: 3px; }
 .w7 ::-webkit-scrollbar-corner { background: #eef4fa; }
 
 /* ===================== kernel: boot readout and bug check ================ */
-/* The tiny status line the boot screen prints under the flag, as the kernel
-   initialises its stages one by one. */
-.boot-stage {
-  position: absolute; left: 50%; bottom: 54px; transform: translateX(-50%);
-  max-width: min(760px, 92vw); text-align: center; color: #9fb2c6; font-size: 11px;
-  font-family: Consolas, "Courier New", monospace; line-height: 1.5; white-space: nowrap;
-  overflow: hidden; text-overflow: ellipsis; opacity: 0; animation: bootstage .4s ease-out .9s forwards;
-}
-@keyframes bootstage { to { opacity: .9; } }
-.boot-stage-name { color: #d9e6f2; margin-right: 8px; }
-.boot-stage-name::after { content: "›"; margin-left: 8px; color: #57708c; }
+/* The boot screen prints no kernel stage line: retail Windows 7 shows the flag,
+   "Starting Windows" and the copyright, and nothing else. The kernel still runs
+   and can still fail — it just is not drawn over the logo. */
+.boot-resume { margin-top: 2px; font-size: 12px; color: #b9c9db; letter-spacing: .2px; }
 .boot-safe { margin-top: 4px; padding: 1px 8px; border: 1px solid #7a8fa6; border-radius: 3px; color: #dfe9f3; font-size: 11px; letter-spacing: 1px; text-transform: uppercase; }
 
 /* The Windows 7 bug check: the classic full-screen blue with white Consolas. */

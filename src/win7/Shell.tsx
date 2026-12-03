@@ -19,6 +19,7 @@ import { FadeLayer, ThemeMix } from "./Transitions";
 import { playClick, preload, unlockAudio } from "./sound";
 import { CURSOR_CSS } from "./cursors";
 import { installSoftKeyboardGuard } from "./softKeyboard";
+import { startBatteryWatch } from "./battery";
 import { logEvent } from "./kernel";
 import { usePwa } from "./pwa";
 
@@ -28,6 +29,16 @@ import { usePwa } from "./pwa";
  */
 function PwaLifecycle() {
   usePwa();
+  return null;
+}
+
+/**
+ * Asks the device once whether it has a battery, and follows it if the charge or
+ * the plug state changes. The tray and Power Options both read from here, so they
+ * cannot disagree — and a desktop tower is never shown a laptop's battery.
+ */
+function BatteryWatch() {
+  useEffect(() => startBatteryWatch(), []);
   return null;
 }
 
@@ -440,6 +451,7 @@ export default function Shell() {
       <IconDefs />
       <CursorStyles />
       <SoftKeyboardGuard />
+      <BatteryWatch />
       <PwaLifecycle />
       <div ref={magRef} className="mag-wrap" style={mag.on ? { transform: `scale(${mag.level})` } : undefined}>
         <Desktop />

@@ -8,6 +8,7 @@ import { APPS } from "./registry";
 import { Icon, appIcon, nodeIcon } from "./icons";
 import { useNow, fmtTime, fmtShortDate, fmtLongDate, nowTz, Slider } from "./ui";
 import { playSys } from "./sound";
+import { useBattery, effectiveBattery } from "./battery";
 
 const ICON_BASE = process.env.NEXT_PUBLIC_BASE_PATH || "";
 
@@ -165,8 +166,13 @@ export function Taskbar() {
   const menu = useStore((s) => s.menu);
   const notifs = useStore((s) => s.notifications);
   const tb = settings.taskbar;
-  const batteryLevel = settings.power.batteryLevel ?? 100;
-  const batteryCharging = settings.power.charging ?? true;
+  /* The battery meter exists only on hardware that has one. Everything below
+     reads the device through battery.ts, so a desktop tower shows no battery at
+     all — which is what Windows 7 does — while a laptop shows the real charge. */
+  const battery = useBattery();
+  const shown = effectiveBattery(settings.power.batteryLevel ?? 100, settings.power.charging ?? true);
+  const batteryLevel = shown.level;
+  const batteryCharging = shown.charging;
   const taskbarIdx = useStore((s) => s.taskbarIdx);
   const barRef = useRef<HTMLDivElement>(null);
   useEffect(() => { if (taskbarIdx !== null) barRef.current?.focus(); }, [taskbarIdx]);
@@ -442,8 +448,8 @@ export function Taskbar() {
           {showSys("network") && <div className="tray-ico" title={online ? "Network 2\nInternet access" : "Not connected — no connections available"} onClick={() => toggleFlyout("network")}><Icon name={online ? "netOn" : "netOff"} size={16} /></div>}
           {showSys("volume") && <div className="tray-ico" title={settings.muted ? "Speakers: Muted" : `Speakers: ${settings.volume}%`} onClick={() => toggleFlyout("volume")}><Icon name={settings.muted || settings.volume === 0 ? "speakerMute" : "speaker"} size={16} /></div>}
           {showSys("power") && (
-            <div className="tray-ico" title={`${batteryLevel}% ${batteryCharging ? "available (plugged in, charging)" : "remaining"}`} onClick={() => toggleFlyout("battery")}>
-              <Icon name={batteryCharging ? "battery" : batteryLevel <= 10 ? "batteryLow" : "battery"} size={16} />
+            <div className="tray-ico" title={battery.present ? `${batteryLevel}% ${batteryCharging ? "available (plugged in, charging)" : "remaining"}` : "Power"} onClick={() => toggleFlyout("battery")}>
+              <Icon name={battery.present ? (batteryLevel <= 10 && !batteryCharging ? "batteryLow" : "battery") : "power"} size={16} />
             </div>
           )}
           <div className="tray-clock" onClick={() => toggleFlyout("clock")} title={fmtLongDate(now, settings)}>
@@ -570,8 +576,10 @@ function Flyouts() {
   const now = useNow(1000);
   const th = tbThick(s);
   const online = s.defaults.net !== "off";
-  const batteryLevel = s.power.batteryLevel ?? 100;
-  const batteryCharging = s.power.charging ?? true;
+  const battery = useBattery();
+  const shown = effectiveBattery(s.power.batteryLevel ?? 100, s.power.charging ?? true);
+  const batteryLevel = shown.level;
+  const batteryCharging = shown.charging;
   if (!flyout) return null;
   const st = flyStyle(s.taskbar.pos, th);
   const close = () => setState({ flyout: null });
@@ -630,7 +638,11 @@ function Flyouts() {
   if (flyout === "battery")
     return (
       <div className="flyout bat-fly" style={st} onPointerDown={stop}>
-        <div style={{ padding: "6px 10px" }}><b>{batteryLevel}% {batteryCharging ? "available (plugged in, charging)" : "remaining"}</b></div>
+        {/* The charge line only exists where there is a charge to report; on a
+            desktop the flyout is just the plan picker, as on Windows. */}
+        {battery.present
+          ? <div style={{ padding: "6px 10px" }}><b>{batteryLevel}% {batteryCharging ? "available (plugged in, charging)" : "remaining"}</b></div>
+          : <div style={{ padding: "6px 10px" }}><b>Power plan</b> <span style={{ color: "#555" }}>· no battery detected</span></div>}
         <div className="nf-sec">Select a power plan</div>
         {[["balanced", "Balanced"], ["saver", "Power saver"], ["high", "High performance"]].map(([k, l]) => (
           <div key={k} className="nf-row" onClick={() => setSettings({ power: { ...s.power, plan: k } })}><span style={{ width: 14 }}>{s.power.plan === k ? "●" : ""}</span>{l}</div>
