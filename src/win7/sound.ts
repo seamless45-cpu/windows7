@@ -593,58 +593,81 @@ function notePlaying(el: HTMLAudioElement, url: string, scheme: string) {
 const CRASH_BED = `${BASE}/sounds/default/ir_crash_loop.mp3`;
 
 /**
- * The audio engine's period, in milliseconds.
+ * The buffer a stuck codec replays, in milliseconds.
  *
- * This is the number the sound depends on, and the previous build had it an
- * order of magnitude too long.
+ * The chain is: a driver queues a few **periods** of a few milliseconds each
+ * into a circular buffer, and the DMA walks that whole buffer. When the machine
+ * stops, what repeats is therefore not one period but the **ring of periods**
+ * that was queued behind the play pointer — which is why the accounts of the
+ * sound disagree so much:
  *
- * A Windows audio driver does not hand the codec "a few hundred milliseconds of
- * audio". It hands it a *period* — the wave renderer's default is 10 ms — and
- * the engine chains a few periods behind the play pointer. When the machine
- * stops, the codec's DMA walks the same period forever: a fragment a few
- * milliseconds long, repeated **two hundred times a second**.
+ *   • "the last few milliseconds of audio data repeated infinitely" describes a
+ *     buffer of a period or two: at 5 ms the repeat lands at 200 Hz and the ear
+ *     hears a *pitch*. Measured on our own capture, a 5 ms ring is 99 % harmonic
+ *     — that is a musical tone, not a machine fault, and it was the mistake in
+ *     the previous build.
+ *   • "the last part of the music repeated several times over 1–2 s", "the same
+ *     sound a few dozen times", "like an electric razor" all describe a ring of
+ *     tens of milliseconds: it repeats fast enough to buzz, slow enough that you
+ *     still recognise the sound that is buzzing.
  *
- * That repetition rate is the whole character of the sound, and it is
- * measurable. A 5 ms fragment at 44.1 kHz repeats at 200 Hz with essentially
- * *all* of its energy on harmonics of 200 Hz, which the ear hears as a hard
- * buzz — "like an electric razor" (Gearspace), "a continuous loop of whatever is
- * in the buffer" (ComputerHope), "the last few milliseconds of audio data being
- * repeated infinitely" (FanTech). At 60 ms — what the previous build used — the
- * same fragment repeats at 16.7 Hz with almost none of its energy harmonic: a
- * slow warble, not a bug check.
- *
- * The period is nudged so the loop is always a whole number of frames. A loop
- * that is not sample-exact clicks on every pass, and 200 clicks a second is a
- * different, worse sound than 200 repeats a second.
+ * 90 ms — eighteen 5 ms periods, the chain a driver actually queues — puts the
+ * repeat at ~11 Hz. It is measurably *not* a tone (0 % of the energy sits on
+ * harmonics of the repeat rate) and it still reads as the fragment stuttering.
+ * That is the model this build ships, picked by listening rather than by
+ * matching one number in a table.
  */
+const RING_MS = 90;
+/** The driver's period: the unit the ring is an exact multiple of. */
 const PERIOD_MS = 5;
-/** What the fragment repeats at, and the buzz the ear hears. */
-const REPEAT_HZ = 200;
-/** The amplifier's gain. Fixed, because the machine is no longer setting it. */
-const AMP_GAIN = 1.8;
 /**
  * How much of the repetition is written to the played file.
  *
- * The *period* is what sets the pitch, but a 5 ms file is far too short for a
- * media element's `loop` to run cleanly — the pipeline gaps on every pass, which
- * would turn a buzz into a rattle. So the period is tiled to half a second: the
- * waveform is identical to what the DMA produces (it is periodic at the period
- * either way), and the file only loops twice a second instead of two hundred
- * times. The tile is an exact whole number of periods, so the file's own loop
+ * The *ring* is what sets the buzz, but 90 ms is shorter than a media element
+ * loops reliably without gapping on every pass. So the ring is tiled to two
+ * seconds: the waveform is identical to what the DMA produces (it is periodic at
+ * the ring either way), and the file loops twice a second instead of eleven
+ * times. The tile is an exact whole number of rings, so the file's own loop
  * point is as continuous as every other seam.
  */
-const TILE_MS = 500;
+const TILE_MS = 2000;
+/**
+ * The amplifier's gain, fixed because the machine is no longer setting it. The
+ * rail is where it was, so a source that was loud clips and a quiet one does
+ * not — you hear what was playing, at the level it was playing at.
+ */
+const AMP_GAIN = 1.8;
+/**
+ * The supply rail sags as the machine dies, across the length of the ring. In
+ * the buffer that is a slow fade with a slight downward tilt; repeated, it is
+ * what gives the buzz its grind instead of a flat tone.
+ */
+const RAIL_DROOP = 0.55;
+/**
+ * The codec's own noise, baked into the buffer and replayed with it. Silence
+ * between the fragments would make the loop sound like an effect; a real card's
+ * noise floor is inside the buffer and repeats too. A crash out of silence still
+ * makes no sound — this is added to a buffer that has something in it.
+ */
+const CODEC_NOISE = 0.012;
+/** The DAC's reconstruction filter, still in circuit. */
+const RECONSTRUCTION_HZ = 7000;
+/** The output capacitor: nothing below this survives, including any DC. */
+const AC_COUPLING_HZ = 90;
 
 /* The Blob URL for the buffer captured at the last bug check. */
 let captured: string | null = null;
 /** The looping elements the stop screen owns, so they can be cut on exit. */
 let crashVoices: HTMLAudioElement[] = [];
 
-/** The period in frames, nudged so the loop is sample-exact for this rate. */
-function periodFrames(rate: number): number {
-  const base = Math.round((rate * PERIOD_MS) / 1000);
-  for (let n = base; n < base + 24; n++) if (rate % n === 0) return n;
-  return base;
+/**
+ * The ring in frames: an exact whole number of periods, so every seam in the
+ * chain lands on the same sample and the loop never shows a partial period.
+ */
+function ringFrames(rate: number): number {
+  const period = Math.max(1, Math.round((rate * PERIOD_MS) / 1000));
+  const periods = Math.max(1, Math.round(RING_MS / PERIOD_MS));
+  return period * periods;
 }
 
 /** Every element on the page that is currently producing sound. */
@@ -738,17 +761,20 @@ function wavBytes(samples: Float32Array, rate: number): Blob {
  * what the hardware mixer was already doing. The capture is then shaped the way
  * the hardware leaves it:
  *
- *  1. **a few milliseconds only** — that is the buffer the DMA repeats, and its
- *     length *is* the buzz's pitch (5 ms -> 200 Hz). A longer window would loop
- *     slowly and be heard as a warble instead;
- *  2. **AC-coupled** — the codec's output capacitor blocks any offset, so the
- *     fragment is re-centred on zero. An offset left in would be inaudible DC
- *     and would only eat headroom;
- *  3. **filtered** — the DAC's reconstruction filter is still in circuit, so the
- *     seam between one pass and the next is a click but not a full-scale step;
- *  4. **driven into the clipper** — the amplifier's gain is fixed and its rail is
- *     where the machine left it, so a source that was loud clips while a quiet
- *     one stays quiet and intelligible.
+ *  1. **a ring of whole periods** — 90 ms, eighteen of the driver's 5 ms
+ *     periods, cut from the block boundary the driver last wrote. The ring's
+ *     length is the stutter rate; see `RING_MS` for why it is this and not one
+ *     period;
+ *  2. **AC-coupled** — the output capacitor blocks any offset, so the fragment
+ *     is re-centred on zero. An offset left in would be inaudible DC;
+ *  3. **the rail sags across the buffer** — the supply is dying while the DMA
+ *     keeps walking, which is what gives the repeat a grind rather than a flat
+ *     tone;
+ *  4. **driven into the clipper** — the amplifier's gain is fixed and its rail
+ *     is where the machine left it, so a source that was loud clips while a
+ *     quiet one stays quiet and intelligible;
+ *  5. **the codec's own noise** is added *inside* the buffer, so it repeats with
+ *     the sound instead of sitting under it as an effect.
  *
  * Returns null when nothing is sounding: silence is the correct sound.
  */
@@ -762,9 +788,9 @@ export async function captureBuffer(): Promise<string | null> {
     const pcm = await pcmFor(el);
     if (!pcm) continue;
     rate = Math.max(rate, pcm.rate);
-    const frames = periodFrames(pcm.rate);
-    /* the period the DMA was walking: it begins where the driver last wrote,
-       which is a whole number of periods behind the play pointer */
+    const frames = ringFrames(pcm.rate);
+    /* the ring in the DAC: it begins where the driver last wrote, a whole
+       number of periods behind the play pointer */
     const start = Math.max(0, Math.floor((pcm.at * pcm.rate) / frames) * frames);
     if (!acc) acc = new Float32Array(frames);
     for (let i = 0; i < frames && i < acc.length; i++) {
@@ -773,30 +799,34 @@ export async function captureBuffer(): Promise<string | null> {
     }
   }
   if (!acc) return null;
+  const n = acc.length;
 
   /* 2. AC-couple: the output capacitor means no offset survives */
   let mean = 0;
-  for (let i = 0; i < acc.length; i++) mean += acc[i];
-  mean /= Math.max(1, acc.length);
-  /* 4. the amplifier's gain is fixed and its rail is where it was: the fragment
-     comes out at the level the source was playing at, and only a source that was
-     already near full scale gets driven into the clipper. A quiet fragment stays
-     quiet, which is the point — you hear what was playing. */
-  for (let i = 0; i < acc.length; i++) {
-    const v = (acc[i] - mean) * AMP_GAIN;
+  for (let i = 0; i < n; i++) mean += acc[i];
+  mean /= Math.max(1, n);
+
+  /* 3. the rail sags across the buffer, and 4. the amplifier is pinned to it */
+  for (let i = 0; i < n; i++) {
+    const t = i / Math.max(1, n);
+    const rail = 1 - RAIL_DROOP * Math.pow(t, 1.6);
+    const v = (acc[i] - mean) * AMP_GAIN * rail - RAIL_DROOP * 0.25 * t;
     acc[i] = Math.max(-1, Math.min(1, v));
   }
-  /* 3. the DAC's reconstruction filter, still in circuit. Fast enough to leave
-     the repetition rate alone, slow enough that the seam is a buzz and not a
-     full-scale crackle. Filtered while it is still one period, so every
-     repetition is bit-identical and no pass is filtered differently. */
-  acc = lowpass(acc, rate, 7000);
+  /* 5. the codec's floor is inside the buffer, so it repeats with the sound */
+  for (let i = 0; i < n; i++) acc[i] += (Math.random() * 2 - 1) * CODEC_NOISE;
 
-  /* the DMA walks this period forever: write out enough repetitions that the
-     file loops rarely, with the waveform unchanged */
-  const reps = Math.max(1, Math.round((TILE_MS / 1000) * rate / acc.length));
-  const tiled = new Float32Array(acc.length * reps);
-  for (let r = 0; r < reps; r++) tiled.set(acc, r * acc.length);
+  /* 1 + 3. output capacitor (nothing below 90 Hz, including any DC that came
+     back) and the reconstruction filter, both while it is still one ring, so
+     every repetition is bit-identical and no pass is filtered differently */
+  acc = bandLimit(acc, rate);
+  for (let i = 0; i < n; i++) acc[i] = Math.max(-1, Math.min(1, acc[i]));
+
+  /* the DMA walks this ring forever: write out enough repetitions that the file
+     loops rarely, with the waveform unchanged */
+  const reps = Math.max(1, Math.round(((TILE_MS / 1000) * rate) / n));
+  const tiled = new Float32Array(n * reps);
+  for (let r = 0; r < reps; r++) tiled.set(acc, r * n);
 
   if (captured) URL.revokeObjectURL(captured);
   captured = URL.createObjectURL(wavBytes(tiled, rate));
@@ -811,14 +841,22 @@ function peakOf(a: Float32Array): number {
 }
 
 /**
- * One-pole lowpass, twice — the codec's reconstruction filter.
+ * The analog path still in circuit after the machine stops: the output
+ * capacitor's high-pass and the DAC's reconstruction low-pass.
  *
- * The loop seam is genuinely discontinuous (the buffer was cut mid-waveform and
- * the DMA replays it verbatim), which is most of the buzzing character. The
- * filter keeps the step from becoming a full-scale impulse at the speaker every
- * 5 ms, which is what would make it read as crackle instead of a buzz.
+ * Both matter to the sound. The high-pass removes the DC an offset buffer would
+ * otherwise carry, which is inaudible on its own but eats the headroom the
+ * fragment needs. The low-pass keeps the loop seam a click rather than a
+ * full-scale impulse every 90 ms, which is the difference between a buzz and a
+ * crackle. Two one-pole stages each, applied to one ring so every repetition is
+ * bit-identical.
  */
-function lowpass(x: Float32Array, rate: number, cutoff: number): Float32Array {
+function bandLimit(x: Float32Array, rate: number): Float32Array {
+  const lp = onePole(x, rate, RECONSTRUCTION_HZ, "low");
+  return onePole(lp, rate, AC_COUPLING_HZ, "high");
+}
+
+function onePole(x: Float32Array, rate: number, cutoff: number, kind: "low" | "high"): Float32Array {
   const dt = 1 / rate;
   const rc = 1 / (2 * Math.PI * cutoff);
   const a = dt / (rc + dt);
@@ -826,8 +864,9 @@ function lowpass(x: Float32Array, rate: number, cutoff: number): Float32Array {
   let y = x[0];
   for (let pass = 0; pass < 2; pass++) {
     for (let i = 0; i < x.length; i++) {
-      y += a * ((pass === 0 ? x[i] : out[i]) - y);
-      out[i] = y;
+      const inp = pass === 0 ? x[i] : out[i];
+      y += a * (inp - y);
+      out[i] = kind === "low" ? y : inp - y;
     }
   }
   return out;

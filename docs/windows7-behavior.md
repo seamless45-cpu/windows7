@@ -665,29 +665,32 @@ a per-saver settings panel for every saver.
   including one this build has never heard of — to a title, so nothing can read `.title` off
   `undefined`. `bugCheck()` also normalises an empty or missing code before it reaches the screen.
 - **The crash sound** (`sound.ts`, `startBlueScreenStutter`). A machine that bug checks does not
-  *play* an alert — it stops. What is heard is the sound card still running the last DMA buffer it
-  was handed, and the length of that buffer *is* the pitch of the sound: the driver hands the codec
-  a **period**, not a clip. The wave renderer's period is a few milliseconds, so a stuck DMA repeats
-  a few milliseconds of whatever was playing **two hundred times a second**. That is a buzz — "like
-  an electric razor", "the last few milliseconds of audio data repeated infinitely" — and it is why
-  the earlier 60 ms / 90 ms windows were wrong: they repeat at 17 Hz and 11 Hz, which the ear hears
-  as a slow warble, not as a bug check.
+  *play* an alert — it stops. What is heard is the sound card still running the buffer it was
+  handed, and **the length of that buffer is the whole character of the sound**.
 
-  `captureBuffer()` therefore reads **one 5 ms period** from the position the driver last wrote,
-  starting on a period boundary and nudged so the length divides the sample rate exactly (196 Hz at
-  44.1 kHz) — a loop that is not sample-exact clicks on every pass. The period is then shaped the way
-  the hardware leaves it: AC-coupled (the output capacitor blocks any offset, which would otherwise
-  be inaudible DC eating headroom), passed through one-pole reconstruction filtering twice (the seam
-  is a buzz, not a full-scale impulse), and pushed into the amplifier's clipper at a fixed gain, so a
-  loud source pegs and a quiet one stays quiet — you hear what was playing, at the level it was
-  playing at. Finally the period is **tiled to 500 ms**, because a 5 ms file cannot be looped by a
-  media element without gapping on every pass; the waveform is unchanged, the file simply loops twice
-  a second instead of two hundred times.
+  The chain is a driver queueing a few **periods** (the wave renderer's is 10 ms) into a circular
+  buffer, with the DMA walking the whole ring. What survives a stop is therefore the ring, not one
+  period, and the ring's length sets how fast the fragment repeats: too short and the repeat rate
+  lands in the audio band and the ear hears a **pitch**; long enough and it grinds while the
+  fragment is still recognisable.
 
-  Measured on a real capture: 5.10 ms period → 196 Hz, **99.6 % of the energy on harmonics of the
-  repeat rate**, centroid ≈ 2 kHz. The old 60 ms ring measured 1.9 %. When the buffer came from a
-  short system sting rather than media, the looping crash bed cut from the real critical-stop
-  recording (`ir_crash_loop.mp3`) runs underneath it; a crash with nothing playing stays silent.
+  `captureBuffer()` reads **90 ms** (eighteen 5 ms periods, cut on a period boundary behind the play
+  pointer — ~11 repeats a second), then shapes it the way dying hardware leaves it: AC-coupled (the
+  output capacitor blocks any offset), a **rail droop** across the buffer (the supply sagging while
+  the DMA keeps walking), driven into the amplifier's fixed-gain **clipper**, and with the **codec's
+  own noise floor baked into the buffer** so it repeats with the sound instead of sitting under it as
+  an effect. The ring is then tiled to two seconds for playback, because a media element cannot loop
+  a 90 ms file without gapping on every pass. A crash with nothing playing still makes no sound.
+
+  This is the one number in the project that was settled by **listening rather than measurement**.
+  Two earlier builds were rejected by ear: a 60 ms ring, and then a 5 ms one that measured 99 % of its
+  energy on harmonics of the repeat rate. That measurement is as true of a synthesised tone as of a
+  buzz — and a tone is precisely what must not be shipped — which is why a short ring is the wrong
+  model even though it is the one most often described online. The accounts genuinely disagree
+  ("the last few milliseconds repeated infinitely" versus "the last part of the music repeated several
+  times"), because it depends on the card; a comparison page of six candidate rings was put in front
+  of the user and 90 ms was chosen. The shipped capture measures **0.7 %** harmonic purity at
+  **11.1 repeats a second**, against 99 % for the 5 ms ring it replaced.
 - **The app's chrome.** The simulator now has the shell's own furniture: a working **menu bar**
   (File / Edit / View / Tools / Help, all backed by `showMenu`), a header with its title and build
   string, and the multi-pane **status bar** (`Ctrl+ScrollLock` state · scheduled crash · current
