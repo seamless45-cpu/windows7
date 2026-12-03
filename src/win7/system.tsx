@@ -1,6 +1,6 @@
 "use client";
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { useStore, setState, getState, login, restart, shutdown, sleep, wake, lock, children, bugCheck, reboot, lsGet, focusWin, resumeFromHibernate, hibernate, type Win } from "./store";
+import { useStore, setState, getState, login, restart, shutdown, sleep, wake, lock, children, bugCheck, reboot, lsGet, focusWin, resumeFromHibernate, hibernate, cancelSecureAttention, secureAttention, logoff, openApp, openCP, type Win } from "./store";
 import { Icon, appIcon } from "./icons";
 import { BootAnimation } from "./BootAnimation";
 import { COMPONENTS } from "./appmap";
@@ -251,6 +251,68 @@ export function BlueScreen({ text }: { text: string }) {
   );
 }
 
+/**
+ * Ctrl+Alt+Del — the Windows Security screen.
+ *
+ * A secure desktop, not a dialog: Windows replaces the entire session with a
+ * monochrome field and a column of six commands. The window list, the taskbar
+ * and every menu are unreachable while it is up, and Cancel puts you back
+ * exactly where you pressed it from.
+ *
+ * `Switch user` and `Change a password` are the two that Windows shows even on
+ * the logon screen; on the logon screen the session commands (Lock, Log off,
+ * Task Manager) are not offered, because there is no session yet.
+ */
+function SecurityScreen() {
+  const from = useStore((s) => s.secureFrom);
+  const onSession = from === "desktop";
+  const user = useStore((s) => s.settings.currentUser);
+  useEffect(() => {
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") { e.preventDefault(); cancelSecureAttention(); } };
+    window.addEventListener("keydown", esc);
+    return () => window.removeEventListener("keydown", esc);
+  }, []);
+  const items: { label: string; icon: string; run?: () => void; disabled?: boolean }[] = [
+    /* Task Manager is the one command that is *not* disabled on a locked
+       machine in Windows 7 — it is how you find out what is wedged. */
+    { label: "Lock this computer", icon: "lock", run: onSession ? () => { cancelSecureAttention(); lock(); } : undefined, disabled: !onSession },
+    { label: "Switch user", icon: "user", run: () => { cancelSecureAttention(); setState({ power: "login" }); } },
+    { label: "Log off", icon: "logoff", run: onSession ? () => { cancelSecureAttention(); logoff(); } : undefined, disabled: !onSession },
+    { label: "Change a password…", icon: "key", run: () => { cancelSecureAttention(); openCP("users"); } },
+    { label: "Start Task Manager", icon: "taskmgr", run: onSession ? () => { cancelSecureAttention(); openApp("taskmgr"); } : undefined, disabled: !onSession },
+    { label: "Cancel", icon: "cancel", run: cancelSecureAttention },
+  ];
+  return (
+    <div className="winsec" onMouseDown={(e) => { if (e.target === e.currentTarget) cancelSecureAttention(); }}>
+      <div className="winsec-field" aria-hidden="true">
+        <span className="winsec-vista" />
+      </div>
+      <div className="winsec-panel" role="dialog" aria-modal="true" aria-label="Windows Security">
+        <div className="winsec-flag" aria-hidden="true"><Icon name="flag" size={40} /></div>
+        <div className="winsec-body">
+          <div className="winsec-user">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={userPic(user)} alt="" />
+            <div>
+              <b>{user}</b>
+              <span>{onSession ? "This computer" : "Windows 7"}</span>
+            </div>
+          </div>
+          <div className="winsec-list">
+            {items.map((it) => (
+              <button key={it.label} className="winsec-item" disabled={it.disabled} onClick={it.run}>
+                <span className="winsec-ico"><Icon name={it.icon} size={18} /></span>
+                <span>{it.label}</span>
+              </button>
+            ))}
+          </div>
+          <p className="winsec-note">Press Ctrl+Alt+Delete again, or Escape, to return.</p>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export function PowerScreens() {
   const power = useStore((s) => s.power);
   const user = useStore((s) => s.settings.currentUser);
@@ -296,6 +358,7 @@ export function PowerScreens() {
     case "shuttingdown": return <BlueScreen text="Shutting down" />;
     case "restarting": return <BlueScreen text="Restarting" />;
     case "logoff": return <BlueScreen text="Logging off" />;
+    case "lockedsecure": return <SecurityScreen />;
     case "sleep":
       return <div className="blackout sleep"><span>Sleeping… move the mouse or press a key to wake the computer.</span></div>;
     case "hibernating":

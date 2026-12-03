@@ -1,7 +1,7 @@
 "use client";
 import React, { useEffect, useRef } from "react";
 import {
-  useStore, getState, setState, view, closeAllMenus, toggleStart, showDesktop, openApp, openPath, lock, closeWin, focusWin, maxWin, snapWin, minWin, hideMenu, openCP, setSettings, setWin, workArea, notify,
+  useStore, getState, setState, view, closeAllMenus, toggleStart, showDesktop, openApp, openPath, lock, closeWin, focusWin, maxWin, snapWin, vmaxWin, minWin, hideMenu, secureAttention, openCP, setSettings, setWin, workArea, notify,
   flipStart, flipCommit, flipCancel, jumpTouch, closeJumpList, openJumpList, toggleFlyout, hibernate,
   minimizeAll, restoreMinimized, activateTaskbarSlot, taskbarFocus,
 } from "./store";
@@ -158,7 +158,13 @@ export default function Shell() {
         metaCombo = true;
         let handled = true;
         const fw = st.windows.find((w) => w.id === st.focus);
-        if (/^[0-9]$/.test(k)) {
+        /* Ctrl+Alt+Del arrives here too: the `combo` branch owns every
+           ctrl+alt chord, and Delete is one of them. It is a secure-desktop
+           swap, not a dialog — see `SecurityScreen`. */
+        if (e.ctrlKey && e.altKey && (k === "delete" || k === "backspace")) {
+          secureAttention();
+        }
+        else if (/^[0-9]$/.test(k)) {
           const slot = k === "0" ? 9 : Number(k) - 1;
           activateTaskbarSlot(slot, e.altKey ? "jump" : e.shiftKey ? "new" : e.ctrlKey ? "cycle" : "activate");
         }
@@ -175,6 +181,11 @@ export default function Shell() {
         else if (k === "pause") openCP("system");
         else if (k === "arrowleft" && fw) snapWin(fw.id, "l");
         else if (k === "arrowright" && fw) snapWin(fw.id, "r");
+        /* Win+Shift+Up / Down is *vertical* maximize and its restore — a
+           different pair from Win+Up / Down, which are the full maximize and
+           (from normal) minimize. Windows 7 keeps both. */
+        else if (k === "arrowup" && e.shiftKey && fw) vmaxWin(fw.id);
+        else if (k === "arrowdown" && e.shiftKey && fw) vmaxWin(fw.id);
         else if (k === "arrowup" && fw && !fw.max) maxWin(fw.id);
         else if (k === "arrowdown" && fw) (fw.max || fw.snap ? maxWin(fw.id) : minWin(fw.id));
         else if (k === "tab" && !(e.ctrlKey && e.altKey)) { flipStart(e.shiftKey ? -1 : 1); }

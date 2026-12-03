@@ -1513,3 +1513,58 @@ textarea.w7input { height: auto; padding: 3px; }
 .crpg.err ul { text-align: left; display: inline-block; color: #5f6368; }
 .crpg.err li { margin: 4px 0; }
 
+
+/*
+ * Ctrl+Alt+Del — the Windows Security secure desktop.
+ *
+ * Windows draws this on a monochrome field that is not the wallpaper and not a
+ * dimmed version of it: the secure desktop has no wallpaper at all, just a flat
+ * blue-grey wash with the Windows flag watermark. The command column is a single
+ * glass panel with the account at its head.
+ */
+.winsec {
+  position: absolute; inset: 0; z-index: 100500;
+  background: #1f4e79;
+  display: flex; align-items: center; justify-content: center;
+  overflow: hidden;
+}
+.winsec-field {
+  position: absolute; inset: 0;
+  background:
+    radial-gradient(ellipse 70% 60% at 50% 42%, rgba(255,255,255,.13), transparent 70%),
+    linear-gradient(160deg, #2a5f92 0%, #1d4c76 45%, #163a5c 100%);
+}
+.winsec-vista {
+  position: absolute; left: 50%; top: 50%; width: 620px; height: 460px;
+  transform: translate(-50%, -50%);
+  background: radial-gradient(ellipse at center, rgba(255,255,255,.10), transparent 65%);
+}
+.winsec-panel {
+  position: relative; display: flex; gap: 18px; align-items: flex-start;
+  padding: 22px 26px 18px;
+  min-width: 470px;
+  border-radius: 8px;
+  background: linear-gradient(rgba(64,110,152,.72), rgba(24,52,82,.86));
+  border: 1px solid rgba(255,255,255,.30);
+  box-shadow: 0 18px 48px rgba(0,0,0,.45), inset 0 1px 0 rgba(255,255,255,.26);
+  color: #fff; text-shadow: 0 1px 2px rgba(0,0,0,.5);
+}
+.winsec-flag { opacity: .95; filter: drop-shadow(0 2px 6px rgba(0,0,0,.4)); }
+.winsec-body { flex: 1; min-width: 0; }
+.winsec-user { display: flex; gap: 10px; align-items: center; margin-bottom: 14px; }
+.winsec-user img { width: 54px; height: 54px; border-radius: 3px; border: 1px solid rgba(255,255,255,.5); object-fit: cover; }
+.winsec-user b { display: block; font-size: 17px; font-weight: 400; }
+.winsec-user span { font-size: 12px; opacity: .8; }
+.winsec-list { display: flex; flex-direction: column; gap: 2px; }
+.winsec-item {
+  display: flex; align-items: center; gap: 9px;
+  padding: 7px 10px; border: 0; border-radius: 3px;
+  background: transparent; color: #fff; font: inherit; font-size: 13px;
+  text-align: left; cursor: pointer;
+  transition: background-color .12s linear;
+}
+.winsec-item:hover:not(:disabled), .winsec-item:focus-visible { background: rgba(255,255,255,.16); outline: none; }
+.winsec-item:active:not(:disabled) { background: rgba(255,255,255,.26); }
+.winsec-item:disabled { opacity: .45; cursor: default; }
+.winsec-ico { display: inline-flex; width: 18px; justify-content: center; opacity: .92; }
+.winsec-note { margin: 14px 0 0; font-size: 11px; opacity: .65; }

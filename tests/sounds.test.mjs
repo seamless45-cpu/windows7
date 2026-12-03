@@ -152,7 +152,18 @@ check("Maximize shares the Restore clip", clipMap["maximize"] === "restore");
 check("an event's sound can be changed", /export function setSoundFor/.test(soundTs));
 check("(None) silences an event", /soundFor\(snd\.scheme, kind\) === null\) return;/.test(soundTs));
 check("silenced events are never played", /soundFor\(snd\.scheme, kind\) === null\) return;/.test(soundTs));
-check("no Web Audio API anywhere in the audio path", !/AudioContext/.test(soundTs) && !/createOscillator|createGain|AudioBuffer/.test(soundTs) && /new MediaAudio\(/.test(soundTs) && /el\.play\(\)/.test(soundTs));
+// The rule is "no Web Audio *output*": nothing may be routed through a graph.
+// `decodeAudioData` is allowed and is the only AudioContext use — it reads PCM
+// for the crash capture and has no destination at all. Everything audible is
+// still an HTMLAudioElement.
+check(
+  "no Web Audio output anywhere: the only AudioContext use is a decoder",
+  !/createOscillator|createGain|createBufferSource|createMediaElementSource|\.destination/.test(soundTs) &&
+    !/new Ctx\(\)[\)\s\S]{0,200}connect\(/.test(soundTs) &&
+    /decodeAudioData\(await blob\.arrayBuffer\(\)\)/.test(soundTs) &&
+    /new MediaAudio\(/.test(soundTs) &&
+    /el\.play\(\)/.test(soundTs)
+);
 check("the Vista sets are levelled by element volume, not a gain node", /VistaDefault: 5\.3/.test(soundTs) && /el\.volume = level\(opts, scheme\)/.test(soundTs));
 // The delay the user reported: playback used to clone a template, call load()
 // and then play, which re-fetched the clip on every sound. Clips are now read
@@ -168,43 +179,64 @@ check("the Sounds tab offers (None)", /\(None\)/.test(joined) && /setSoundFor\(s
 check("the scheme can be restored", /Restore this scheme/.test(joined));
 
 /* ------------------------------------------------ the bug check's stuck sound */
-// "make bsod sound triggers from any sound source (that also affects so it
-// makes the stuck loop sound 900 hz)": the stutter is a fragment of whatever
-// was audible at the crash, looped under a 900 Hz hardware tone.
+/*
+ * The stuck sound is the audio hardware's DMA ring, not an effect: the driver
+ * never refills it, so the DAC replays the same buffer forever. That makes two
+ * requirements the old design missed:
+ *
+ *   • the capture must see *any* sounding media, including elements the shell
+ *     does not own (Windows Media Player, a <video>), not just its own clips;
+ *   • a crash out of silence must be silent — playing a stock "crash sound" is
+ *     the bug, because a real machine with nothing in the ring makes no noise.
+ */
 check(
-  "the crash freezes whatever was playing, not a stock effect",
-  /export function snapshotAudio/.test(soundTs) &&
-    /const playing = new Map<HTMLAudioElement, NowPlaying>\(\)/.test(soundTs) &&
-    /export function startBlueScreenStutter\(source\?: NowPlaying \| null\)/.test(soundTs) &&
-    /const src = source \|\| snapshotAudio\(\);/.test(soundTs) &&
-    !/crash = playNow\(/.test(soundTs)
+  "the crash captures the ring from every sounding source, not just the shell's own",
+  /function sounding\(\): HTMLAudioElement\[\]/.test(soundTs) &&
+    /for \(const el of live\) if \(!el\.paused && !el\.ended\) out\.add\(el\);/.test(soundTs) &&
+    /querySelectorAll\("audio,video"\)/.test(soundTs) &&
+    /export async function captureBuffer\(\)/.test(soundTs)
 );
 check(
-  "the frozen fragment is a short window of that clip",
-  /const STUCK_MS = 90;/.test(soundTs) &&
-    /if \(el\.currentTime - startAt >= STUCK_MS \/ 1000/.test(soundTs) &&
-    /requestAnimationFrame\(reseek\)/.test(soundTs)
+  "the captured ring is the DMA window: block-aligned, sample-exact, loopable",
+  /const RING_MS = 20;/.test(soundTs) &&
+    /const RINGS = 3;/.test(soundTs) &&
+    /Math\.floor\(\(pcm\.at \* pcm\.rate\) \/ block\) \* block/.test(soundTs) &&
+    /function wavBytes\(samples: Float32Array, rate: number\): Blob/.test(soundTs) &&
+    /el\.loop = true;/.test(soundTs)
 );
 check(
-  "a crash bed loops under it",
-  /const CRASH_BED = `\$\{BASE\}\/sounds\/default\/ir_crash_loop\.mp3`;/.test(soundTs) &&
-    /ir_crash_loop\.mp3/.test(soundTs) &&
-    /crashVoices\.push\(bed\)/.test(soundTs) &&
-    /bed\.loop = true;/.test(soundTs)
+  "silence in, silence out — no stock crash effect is played",
+  /if \(!source && !sources\.length\) \{ crashArmed = false; return; \}/.test(soundTs) &&
+    !/snapshotAudio\(\)[\s\S]{0,400}ir_end\.mp3/.test(soundTs)
+);
+check(
+  "the source stream stops at the crash, so only the ring is left",
+  /for \(const el of sources\) \{ try \{ el\.pause\(\); \}/.test(soundTs) &&
+    /for \(const el of live\) live\.delete\(el\);/.test(soundTs)
+);
+check(
+  "arming is synchronous, so the stop screen cannot cancel a capture in flight",
+  /let crashArmed = false;/.test(soundTs) &&
+    /export const isCrashing = \(\) => crashArmed \|\| crashVoices\.length > 0;/.test(soundTs) &&
+    /if \(crashArmed\) return;/.test(soundTs)
+);
+check(
+  "a foreign element's blob URL is readable (force-cache is skipped for blob:)",
+  /url\.startsWith\("blob:"\) \|\| url\.startsWith\("data:"\)/.test(soundTs) &&
+    /cache: "force-cache"/.test(soundTs)
 );
 check(
   "the crash bed is a real recording, not a synthesised tone",
   bedBytes > 2000 &&
     /ir_end\.mp3/.test(bedRecipe) &&
     !/np\.sin\(2 \* np\.pi \* 900/.test(bedRecipe) &&
-    /round\(SR \* 0\.36\)/.test(bedRecipe),
+    /round\(SR \* 0\.36\)/.test(bedRecipe) &&
+    /fr > 840\) & \(fr < 960\)/.test(bedRecipe),
   `${bedBytes} bytes`
 );
 check(
-  "no 900 Hz / buzz asset survives anywhere",
-  !/BUZZ_HZ|ir_buzz/.test(soundTs) &&
-    !(await exists("public/sounds/default/ir_buzz.mp3")) &&
-    !(await exists("scripts/make-buzz.py"))
+  "the bed sits under the ring, never over it",
+  /bed\.volume = 0\.35;/.test(soundTs) && /el\.volume = 0\.85;/.test(soundTs)
 );
 const storeSrc2 = await readFile(path.join(root, "src/win7/store.ts"), "utf8");
 check(
@@ -219,15 +251,16 @@ check(
 /* ---------------------------------- the crash is the hardware, not the mixer */
 check(
   "the crash cuts every other sound instead of playing over them",
-  /for \(const el of live\) \{[^}]*el\.pause\(\)/.test(soundTs) &&
-    /export function startBlueScreenStutter[\s\S]{0,1600}playing\.clear\(\);/.test(soundTs)
+  /for \(const el of sources\) \{ try \{ el\.pause\(\); \}/.test(soundTs) &&
+    /for \(const el of live\) live\.delete\(el\);/.test(soundTs) &&
+    /playing\.clear\(\);/.test(soundTs)
 );
 check(
-  "the stuck buffer does not run through the scheme trim or the volume slider",
-  /if \(snd\.muted\) return;/.test(soundTs) &&
+  "the ring does not run through the scheme trim or the volume slider",
+  /if \(snd\.muted\) \{ crashArmed = false; return; \}/.test(soundTs) &&
     !/level\(\{ vol: [\d.]+ \}, src\.scheme\)/.test(soundTs) &&
-    /el\.volume = 0\.45;/.test(soundTs) &&
-    /bed\.volume = 0\.85;/.test(soundTs)
+    /el\.volume = 0\.85;/.test(soundTs) &&
+    /bed\.volume = 0\.35;/.test(soundTs)
 );
 
 /* ------------------------------------------- Speech Recognition events wired */
