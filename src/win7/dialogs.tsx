@@ -206,20 +206,25 @@ export function Setup({ win }: { win: Win }) {
   const [step, setStep] = useState(0);
   const [v, setV] = useState(0);
   const [agree, setAgree] = useState(false);
+  /* The progress bar runs on its own clock; when it reaches the end it records
+     the program and advances the wizard, so the finish happens in the tick that
+     finished rather than in an effect watching the number. */
   useEffect(() => {
     if (step !== 2) return;
-    const i = setInterval(() => setV((x) => Math.min(100, x + 4 + Math.random() * 5)), 200);
+    const i = setInterval(() => setV((x) => {
+      const next = Math.min(100, x + 4 + Math.random() * 5);
+      if (next >= 100) {
+        clearInterval(i);
+        const s = getState().settings;
+        const entry: Installed = { id: uid(), name, publisher: "Sample Software Inc.", size: (2 + Math.random() * 40).toFixed(1) + " MB", date: new Date().toLocaleDateString("en-US"), version: "1.0.0" };
+        setSettings({ installed: [...s.installed.filter((x) => x.name !== name), entry] });
+        setStep(3);
+        notify({ title: "Installation complete", text: name + " was installed successfully.", icon: "info" });
+      }
+      return next;
+    }), 200);
     return () => clearInterval(i);
-  }, [step]);
-  useEffect(() => {
-    if (v >= 100 && step === 2) {
-      const s = getState().settings;
-      const entry: Installed = { id: uid(), name, publisher: "Sample Software Inc.", size: (2 + Math.random() * 40).toFixed(1) + " MB", date: new Date().toLocaleDateString("en-US"), version: "1.0.0" };
-      setSettings({ installed: [...s.installed.filter((x) => x.name !== name), entry] });
-      setStep(3);
-      notify({ title: "Installation complete", text: name + " was installed successfully.", icon: "info" });
-    }
-  }, [v, step, name]);
+  }, [step, name]);
   const steps = [
     <div key="0"><h3>Welcome to the {name} Setup Wizard</h3><p>This wizard will guide you through the installation of {name} on your computer.</p><p>Click Next to continue, or Cancel to exit Setup.</p></div>,
     <div key="1"><h3>License Agreement</h3><textarea readOnly className="w7input" style={{ width: "100%", height: 90 }} value={"END-USER LICENSE AGREEMENT\n\nThis is a simulated installer. No files will be written to your computer. By continuing you accept these simulated terms."} /><Check checked={agree} onChange={setAgree} label="I accept the terms in the License Agreement" /></div>,

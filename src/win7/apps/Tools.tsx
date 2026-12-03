@@ -299,7 +299,9 @@ export function Regedit({ win }: { win: Win }) {
   const [tick, setTick] = useState(0);
   const treeRef = useRef<HTMLDivElement>(null);
 
-  const root = useMemo(() => buildRegistry(s, pcName), [s, pcName, tick]);
+  /* `tick` is a manual refresh: the registry is rebuilt when the user asks for
+     one, so the dependency is real even though `buildRegistry` cannot see it. */
+  const root = useMemo(() => buildRegistry(s, pcName), [s, pcName, tick]); // eslint-disable-line react-hooks/exhaustive-deps
   const walk = (keys: string[]) => keys.reduce<RegKey | null>((k, p) => (k ? k.children[p] || null : null), root);
   const cur = walk(path) || walk(["HKEY_CURRENT_USER", "Control Panel", "Desktop"])!;
 

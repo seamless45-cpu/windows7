@@ -139,11 +139,12 @@ export function ContextMenuHost() {
 
 /* --------------------------------------------------------------- menu bar */
 export function MenuBar({ menus }: { menus: { label: string; items: () => MenuItem[] }[] }) {
-  const [open, setOpen] = useState<number | null>(null);
+  /* Which menu is showing *while a menu is open*. Dismissing the popup closes
+     both, so the highlight is read through the store rather than cleared from
+     an effect after the fact — one less render per dismissal. */
+  const [openMenu, setOpen] = useState<number | null>(null);
   const menu = useStore((s) => s.menu);
-  useEffect(() => {
-    if (!menu) setOpen(null);
-  }, [menu]);
+  const open = menu ? openMenu : null;
   const show = (i: number, el: HTMLElement) => {
     const r = el.getBoundingClientRect();
     setOpen(i);
@@ -172,12 +173,10 @@ export function MenuBar({ menus }: { menus: { label: string; items: () => MenuIt
  * Alt is held, and a thin divider separates the menu strip from the client area.
  */
 export function ClassicMenu({ menus }: { menus: { label: string; items: () => MenuItem[] }[] }) {
-  const [open, setOpen] = useState<number | null>(null);
+  const [openMenu, setOpen] = useState<number | null>(null);
   const [alt, setAlt] = useState(false);
   const menu = useStore((s) => s.menu);
-  useEffect(() => {
-    if (!menu) setOpen(null);
-  }, [menu]);
+  const open = menu ? openMenu : null;
   useEffect(() => {
     const down = (e: KeyboardEvent) => { if (e.key === "Alt") setAlt(true); };
     const up = (e: KeyboardEvent) => { if (e.key === "Alt") setAlt(false); };
@@ -365,9 +364,10 @@ export function download(name: string, content: string) {
 }
 
 export function GlassBar({ winId, children }: { winId: string; children: React.ReactNode }) {
-  const [el, setEl] = useState<HTMLElement | null>(null);
-  useLayoutEffect(() => {
-    setEl(document.getElementById("gs-" + winId));
-  }, [winId]);
+  /* The glass strip lives in the frame, which is already in the DOM by the time
+     any client renders — so the portal target is read directly. Looking it up
+     into state from a layout effect cost an extra render before the first paint,
+     which is exactly the flash this bar exists to avoid. */
+  const [el] = useState<HTMLElement | null>(() => (typeof document === "undefined" ? null : document.getElementById("gs-" + winId)));
   return el ? createPortal(children, el) : null;
 }

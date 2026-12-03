@@ -15,16 +15,17 @@ export function Wallpaper({ wallpaper, pos, sound }: { wallpaper: string; pos: s
   const media = isMediaWallpaper(wallpaper);
   const id = media ? wallpaper.slice(6) : "";
   const meta = media ? mediaMeta(id) : undefined;
-  const [url, setUrl] = useState<string | null>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
 
+  /* When the wallpaper changes, the previous clip's blob URL no longer applies —
+     so the URL is tagged with the wallpaper it belongs to and ignored if stale.
+     That makes the "no media" case a plain null instead of a state reset. */
+  const [loaded, setLoaded] = useState<{ for: string; url: string | null } | null>(null);
+  const url = media && loaded?.for === wallpaper ? loaded.url : null;
   useEffect(() => {
-    if (!media) {
-      setUrl(null);
-      return;
-    }
+    if (!media) return;
     let live = true;
-    mediaUrl(id).then((u) => live && setUrl(u));
+    mediaUrl(id).then((u) => live && setLoaded({ for: wallpaper, url: u }));
     return () => {
       live = false;
     };

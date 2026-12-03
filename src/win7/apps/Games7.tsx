@@ -46,17 +46,16 @@ function fullDeck(): Card[] {
  * cells and empty columns (Microsoft's supermove rule).
  */
 export function FreeCell({ win }: { win: Win }) {
+  /* The number of this game. The board below is derived from it, so the
+     initialiser reads it once and the deal is the same on every paint. */
   const [gameNo, setGameNo] = useState(() => lsGet("win7.fc.game", 1 + Math.floor(Math.random() * 32000)));
-  const [cols, setCols] = useState<Card[][]>([]);
-  const [free, setFree] = useState<(Card | null)[]>([null, null, null, null]);
-  const [found, setFound] = useState<Card[][]>([[], [], [], []]);
-  const [sel, setSel] = useState<{ kind: "col" | "free"; i: number; n: number } | null>(null);
-  const [moves, setMoves] = useState(0);
-  const [wins, setWins] = useState(() => lsGet("win7.fc.wins", 0));
-  const [showNums, setShowNums] = useState(() => lsGet("win7.fc.nums", true));
-
-  /** Microsoft deals game numbers from a deterministic shuffle. */
-  const deal = (no: number) => {
+  /**
+   * Microsoft deals game numbers from a deterministic shuffle: the same number
+   * always gives the same deal. That makes the opening position a pure function
+   * of the game number, so it is computed rather than dealt from an effect —
+   * the board is already right on the first paint, with no second render.
+   */
+  const deal = (no: number): { cards: Card[][]; free: (Card | null)[]; found: Card[][] } => {
     // A small xorshift seeded by the game number reproduces "the same deal
     // for the same game number", which is what Microsoft's games do.
     let st = (no * 214013 + 2531011) >>> 0;
@@ -73,18 +72,35 @@ export function FreeCell({ win }: { win: Win }) {
     }
     const out: Card[][] = Array.from({ length: 8 }, () => []);
     d.forEach((c, i) => out[i % 8].push(c));
-    setCols(out);
-    setFree([null, null, null, null]);
-    setFound([[], [], [], []]);
-    setSel(null);
-    setMoves(0);
+    return { cards: out, free: [null, null, null, null], found: [[], [], [], []] };
   };
 
-  useEffect(() => {
-    deal(gameNo);
-    lsSet("win7.fc.game", gameNo);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [gameNo]);
+  /** Restart / deal a given number: reset the board to that deal. */
+  const restart = (no: number) => {
+    const d = deal(no);
+    setGameNo(no);
+    setCols(d.cards);
+    setFree(d.free);
+    setFound(d.found);
+    setSel(null);
+    setMoves(0);
+    lsSet("win7.fc.game", no);
+  };
+  /* The first deal is for the game number that was just chosen, and it is
+     recorded straight away — so Restart deals that same number again instead of
+     whatever happened to be in storage from a previous session. */
+  const [opening] = useState(() => {
+    const no = gameNo;
+    lsSet("win7.fc.game", no);
+    return deal(no);
+  });
+  const [cols, setCols] = useState<Card[][]>(opening.cards);
+  const [free, setFree] = useState<(Card | null)[]>(opening.free);
+  const [found, setFound] = useState<Card[][]>(opening.found);
+  const [sel, setSel] = useState<{ kind: "col" | "free"; i: number; n: number } | null>(null);
+  const [moves, setMoves] = useState(0);
+  const [wins, setWins] = useState(() => lsGet("win7.fc.wins", 0));
+  const [showNums, setShowNums] = useState(() => lsGet("win7.fc.nums", true));
 
   const freeCount = free.filter((f) => !f).length;
   const emptyCols = cols.filter((c) => !c.length).length;
@@ -154,6 +170,10 @@ export function FreeCell({ win }: { win: Win }) {
     for (let fi = 0; fi < 4; fi++) {
       if (!canFound(c, found[fi])) continue;
       setFound(found.map((q, k) => (k === fi ? [...q, c] : q)));
+      /* The fifty-second card is the win: bank it here, where the move happens. */
+      if (found.reduce((a, q) => a + q.length, 0) + 1 === 52) {
+        setWins((w) => { lsSet("win7.fc.wins", w + 1); return w + 1; });
+      }
       if (from.kind === "col") setCols(cols.map((p, k) => (k === from.i ? p.slice(0, -1) : p)));
       else setFree(free.map((q, k) => (k === from.i ? null : q)));
       setMoves((m) => m + 1);
@@ -171,26 +191,17 @@ export function FreeCell({ win }: { win: Win }) {
   };
 
   const won = found.reduce((a, f) => a + f.length, 0) === 52;
-  useEffect(() => {
-    if (won) {
-      setWins((w) => {
-        lsSet("win7.fc.wins", w + 1);
-        return w + 1;
-      });
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [won]);
 
   return (
-    <div className="sol fc" tabIndex={0} onKeyDown={(e) => e.key === "F2" && setGameNo(gameNo + 1)}>
+    <div className="sol fc" tabIndex={0} onKeyDown={(e) => e.key === "F2" && restart(gameNo + 1)}>
       <div className="sol-bar">
         <span className="g-stat">Game #{showNums ? gameNo : "—"}</span>
         <span className="g-stat">Moves: <b>{moves}</b></span>
         <span className="g-stat">Free cells: <b>{freeCount}</b></span>
         <span className="g-stat">Wins: <b>{wins}</b></span>
         <span style={{ flex: 1 }} />
-        <Btn onClick={() => setGameNo(gameNo + 1)}>New Game (F2)</Btn>
-        <Btn onClick={() => deal(gameNo)}>Restart</Btn>
+        <Btn onClick={() => restart(gameNo + 1)}>New Game (F2)</Btn>
+        <Btn onClick={() => restart(gameNo)}>Restart</Btn>
         <Btn onClick={() => setShowNums(!showNums)}>{showNums ? "Hide" : "Show"} game number</Btn>
       </div>
       <div className="sol-table fc-table">
@@ -233,7 +244,7 @@ export function FreeCell({ win }: { win: Win }) {
           ))}
         </div>
         {won && (
-          <div className="sol-won"><div><b>Congratulations!</b><p>You won game #{gameNo} in {moves} moves.</p><Btn def onClick={() => setGameNo(gameNo + 1)}>New Game</Btn></div></div>
+          <div className="sol-won"><div><b>Congratulations!</b><p>You won game #{gameNo} in {moves} moves.</p><Btn def onClick={() => restart(gameNo + 1)}>New Game</Btn></div></div>
         )}
       </div>
       {void win}
@@ -852,25 +863,29 @@ export function Purble({ win }: { win: Win }) {
   const [mine, setMine] = useState<Cake>({ shape: 0, flavour: 0, icing: 0, deco: 0 });
   const [score, setScore] = useState(0);
   const [best, setBest] = useState(() => lsGet("win7.purble.best", 0));
+  /* The high score is banked when it is beaten, in the same handler that scores
+     the turn — a player who closes the window mid-game keeps their record. */
+  const addScore = (delta: number) => {
+    setScore((s) => {
+      const n = Math.max(0, s + delta);
+      if (n > best) { setBest(n); lsSet("win7.purble.best", n); }
+      return n;
+    });
+  };
   const [round, setRound] = useState(1);
 
   const submit = () => {
     const wrong = (Object.keys(target) as (keyof Cake)[]).filter((k) => target[k] !== mine[k]).length;
     if (wrong === 0) {
-      setScore((s) => s + 100);
+      addScore(100);
       setTarget(randomCake());
       setMine({ shape: 0, flavour: 0, icing: 0, deco: 0 });
       setRound((r) => r + 1);
     } else {
-      setScore((s) => Math.max(0, s - 10));
+      addScore(-10);
     }
   };
-  useEffect(() => {
-    if (score > best) {
-      setBest(score);
-      lsSet("win7.purble.best", score);
-    }
-  }, [score, best]);
+
 
   return (
     <div className="purble">

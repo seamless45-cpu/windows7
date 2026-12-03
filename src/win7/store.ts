@@ -160,7 +160,7 @@ export interface Win {
   min: boolean;
   max: boolean;
   z: number;
-  props: any; // eslint-disable-line @typescript-eslint/no-explicit-any
+  props: any;  
   snap?: "l" | "r" | "v" | null;
   prev?: { x: number; y: number; w: number; h: number } | null;
   progress?: number | null;
@@ -1116,7 +1116,7 @@ export function setWin(id: string, p: Partial<Win>) {
   patchWin(id, p);
 }
 
-export function openApp(app: string, props: any = {}, opts: Partial<Win> = {}): string { // eslint-disable-line @typescript-eslint/no-explicit-any
+export function openApp(app: string, props: any = {}, opts: Partial<Win> = {}): string {  
   const meta = APPS[app];
   if (!meta) return "";
   /* Programs that take over the screen (the lightning storm) never open a

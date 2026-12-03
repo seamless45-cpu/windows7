@@ -38,8 +38,10 @@ export function Chrome({ win }: { win: Win }) {
   const s = useStore((st) => st.settings);
   const [tabs, setTabs] = useState<Tab[]>(() => [mk(normalize(win.props.url || "about:blank"))]);
   const [active, setActive] = useState(() => tabs[0]?.id);
-  const [addr, setAddr] = useState("");
-  const [loading, setLoading] = useState(false);
+  /* The address bar shows the tab's URL unless the user is editing it; the
+     "loading" flag is a per-navigation fact, tagged with the URL it belongs to
+     so a stale navigation cannot clear the spinner of a newer one. */
+  const [draft, setDraft] = useState<string | null>(null);
   const [twidth, setTwidth] = useState(170);
   const [closing, setClosing] = useState<Set<number>>(new Set());
   const rowRef = useRef<HTMLDivElement>(null);
@@ -52,11 +54,16 @@ export function Chrome({ win }: { win: Win }) {
     const t = tabs.find((x) => x.id === id)!;
     upd(id, { url, hist: [...t.hist.slice(0, t.hi + 1), url], hi: t.hi + 1, title: "Loading..." });
   };
+  const addr = draft ?? tab.url;
+  /* The page is "loading" for the half-second after the URL changed, and the tab
+     title is filled in when it settles. Both are keyed off the URL itself, so a
+     navigation that is replaced mid-flight cannot leave the spinner running. */
+  const [loadedUrl, setLoadedUrl] = useState<string | null>(null);
+  const loading = loadedUrl !== tab.url;
+  const stopLoading = () => setLoadedUrl(tab.url);
   useEffect(() => {
-    setAddr(tab.url);
-    setLoading(true);
     const t = setTimeout(() => {
-      setLoading(false);
+      setLoadedUrl(tab.url);
       upd(tab.id, { title: titleFor(tab.url) });
     }, 350);
     return () => clearTimeout(t);
@@ -117,11 +124,11 @@ export function Chrome({ win }: { win: Win }) {
           <div className="cr-navbtns">
             <button className="navbtn" disabled={tab.hi === 0} onClick={back} title="Back (Alt+Left)"><svg width="16" height="16" viewBox="0 0 16 16"><path d="M10 2L4 8l6 6" stroke="#5f6368" strokeWidth="2" fill="none" strokeLinejoin="round" /></svg></button>
             <button className="navbtn fwd" disabled={tab.hi >= tab.hist.length - 1} onClick={fwd} title="Forward"><svg width="16" height="16" viewBox="0 0 16 16"><path d="M6 2l6 6-6 6" stroke="#5f6368" strokeWidth="2" fill="none" strokeLinejoin="round" /></svg></button>
-            <button className="navbtn refresh" onClick={loading ? () => setLoading(false) : refresh} title={loading ? "Stop" : "Refresh (F5)"}>{loading ? "✕" : "⟳"}</button>
+            <button className="navbtn refresh" onClick={loading ? stopLoading : refresh} title={loading ? "Stop" : "Refresh (F5)"}>{loading ? "✕" : "⟳"}</button>
           </div>
           <div className="cr-addr">
             <Icon name="chrome" size={16} />
-            <input ref={rowRef as any} className="cr-addr-in" value={addr} onChange={(e) => setAddr(e.target.value)} onFocus={(e) => e.target.select()} onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Enter") nav(addr); }} />
+            <input ref={rowRef as any} className="cr-addr-in" value={addr} onChange={(e) => setDraft(e.target.value)} onFocus={(e) => e.target.select()} onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Enter") nav(addr); }} />
           </div>
         </div>
       </GlassBar>
