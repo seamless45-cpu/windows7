@@ -157,12 +157,19 @@ check("silenced events are never played", /soundFor\(snd\.scheme, kind\) === nul
 // for the crash capture and has no destination at all. Everything audible is
 // still an HTMLAudioElement.
 check(
-  "no Web Audio output anywhere: the only AudioContext use is a decoder",
-  !/createOscillator|createGain|createBufferSource|createMediaElementSource|\.destination/.test(soundTs) &&
-    !/new Ctx\(\)[\)\s\S]{0,200}connect\(/.test(soundTs) &&
+  "nothing is synthesised: Web Audio plays captured PCM, never generates it",
+  /* The ban is on *generating* audio — an oscillator or a gate is a synthesiser,
+     and a synthesised crash is the thing this engine must never be. Playing back
+     a buffer that was cut from real audio is the opposite of that, and it is the
+     only way to loop 20 ms of PCM without a gap (see the stutter checks below). */
+  !/createOscillator|createMediaElementSource/.test(soundTs) &&
+    !/ctx\.createGain\(\)[\s\S]{0,200}Oscillator/.test(soundTs) &&
     /decodeAudioData\(await blob\.arrayBuffer\(\)\)/.test(soundTs) &&
     /new MediaAudio\(/.test(soundTs) &&
-    /el\.play\(\)/.test(soundTs)
+    /el\.play\(\)/.test(soundTs) &&
+    /* the one graph is fed by the captured samples, not by a generator */
+    /buf\.getChannelData\(0\)\.set\(ring\.samples\)/.test(soundTs) &&
+    /src\.buffer = buf;/.test(soundTs)
 );
 check("the Vista sets are levelled by element volume, not a gain node", /VistaDefault: 5\.3/.test(soundTs) && /el\.volume = level\(opts, scheme\)/.test(soundTs));
 // The delay the user reported: playback used to clone a template, call load()
@@ -202,9 +209,9 @@ check(
     /const PERIOD_MS = 5;/.test(soundTs) &&
     /function ringFrames\(rate: number\): number/.test(soundTs) &&
     /return period \* periods;/.test(soundTs) &&
-    /Math\.floor\(\(pcm\.at \* pcm\.rate\) \/ frames\) \* frames/.test(soundTs) &&
-    /function wavBytes\(samples: Float32Array, rate: number\): Blob/.test(soundTs) &&
-    /el\.loop = true;/.test(soundTs)
+    /function loudestOffset\(data: Float32Array, frames: number\): number/.test(soundTs) &&
+    /const start = loudestOffset\(pcm\.data, frames\);/.test(soundTs) &&
+    /function wavBytes\(samples: Float32Array, rate: number\): Blob/.test(soundTs)
 );
 /*
  * The ring length is the stutter rate, and that is the whole character of the
@@ -234,12 +241,27 @@ check(
   /const periods = Math\.max\(1, Math\.round\(RING_MS \/ PERIOD_MS\)\);/.test(soundTs) &&
     /const period = Math\.max\(1, Math\.round\(\(rate \* PERIOD_MS\) \/ 1000\)\);/.test(soundTs)
 );
+/*
+ * The stutter is played by the audio thread, not by a media element.
+ *
+ * A looping `<audio>` seeks the media back to its start on every pass and each
+ * seek re-opens the decoder; measured on the shipped file that was a seek every
+ * 1114 ms for a 1000 ms file, each with a `waiting` gap. Over a crash screen
+ * that stays up for a memory dump it is a dozen audible dropouts, which is the
+ * "sound stops mid-crash" bug. An AudioBufferSourceNode loops inside the audio
+ * thread, so there is no seek and nothing to gap.
+ */
 check(
-  "the played file is the ring tiled, so a media element's loop is stable",
-  /const TILE_MS = 1000;/.test(soundTs) &&
-    /const reps = Math\.max\(1, Math\.round\(\(\(TILE_MS \/ 1000\) \* rate\) \/ n\)\);/.test(soundTs) &&
-    /tiled\.set\(acc, r \* n\);/.test(soundTs),
-  "a 20 ms file cannot be looped by the media pipeline without gapping"
+  "the stutter loops in the audio thread, with no seek to gap on",
+  /src\.loop = true;/.test(soundTs) &&
+    /src\.loopEnd = ring\.period;/.test(soundTs) &&
+    /src\.start\(\);/.test(soundTs)
+);
+check(
+  "the fallback still makes a sound when no audio context can start",
+  /if \(Ctx\) \{/.test(soundTs) &&
+    /fall through to the element/.test(soundTs) &&
+    /el\.loop = true;/.test(soundTs)
 );
 check(
   "the hardware's artifacts are in the buffer, not layered under it",
@@ -269,7 +291,7 @@ check(
 check(
   "arming is synchronous, so the stop screen cannot cancel a capture in flight",
   /let crashArmed = false;/.test(soundTs) &&
-    /export const isCrashing = \(\) => crashArmed \|\| crashVoices\.length > 0;/.test(soundTs) &&
+    /export const isCrashing = \(\) => crashArmed \|\| crashVoices\.length > 0 \|\| crashNodes\.length > 0;/.test(soundTs) &&
     /if \(crashArmed\) return;/.test(soundTs)
 );
 check(

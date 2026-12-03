@@ -668,26 +668,36 @@ a per-saver settings panel for every saver.
   *play* an alert — it stops. What is heard is the sound card still running the buffer it was handed,
   and **the length of that buffer is the whole character of the sound**.
 
-  `captureBuffer()` reads **20 ms** — four of the driver's 5 ms periods, cut on a period boundary
-  behind the play pointer — which repeats **50 times a second**. That is fast enough to be a hard
-  buzz rather than a rhythm you can count, and slow enough that the fragment the buzz is made of is
-  still audible inside it. The ring is then shaped the way dying hardware leaves it: AC-coupled (the
-  output capacitor blocks any offset), a **rail droop** across the buffer, driven into the
-  amplifier's fixed-gain **clipper**, and with the **codec's own noise floor baked into the buffer**
-  so it repeats with the sound instead of sitting under it as an effect. It is tiled to a second for
-  playback, because a media element cannot loop a 20 ms file without gapping on every pass.
+  `captureRing()` reads **20 ms** — four of the driver's 5 ms periods — which is **50 repeats a
+  second**: fast enough to be a hard buzz rather than a rhythm you can count, slow enough that the
+  fragment the buzz is made of is still audible inside it. The ring is shaped the way dying hardware
+  leaves it — AC-coupled, a rail droop across the buffer, driven into the amplifier's fixed-gain
+  clipper, with the codec's noise floor baked into the buffer so it repeats with the sound — and the
+  crash is **one voice**: a real machine has one buffer, so it makes one sound. A crash with nothing
+  playing is silent.
 
-  **The crash is one voice.** Earlier builds looped the captured ring *and* laid a recorded crash bed
-  (`ir_crash_loop`) under it whenever the ring came from a short system sting. That is two unrelated
-  sounds playing at once — the reason a bug check sounded like a sound effect rather than a machine.
-  A real machine has one buffer, so it makes one sound, and a sting is as valid a buffer as a song.
-  A crash with nothing playing is still silent.
+  **The ring is read from the loudest point of the media, not from the play pointer.** The pointer is
+  the honest answer and the wrong instant to sample: the bug check plays the critical sting and
+  renders the stop screen in the same tick, so at capture time the new sting is 0–30 ms old and its
+  attack is still silent (measured: 0.0017 RMS in the first 20 ms against 0.12 in the next 50).
+  Sampling there produced a ring of near-silence, heard as the crash sound arriving a beat late. The
+  buffer is now taken from the loudest window in the media, which is also what a dying codec holds —
+  it refills *ahead* of the pointer.
 
-  The ring length is the one number in the project settled by **listening rather than measurement**.
-  Three builds were judged by ear: 60 ms and 5 ms were both rejected (too slow, then a pure tone),
-  and 20 ms is the compromise. A short ring is measurably a *tone* — 99 % of its energy on harmonics
-  of the repeat rate at 5 ms, which is as true of a synthesiser as of a buzz — while the shipped
-  20 ms ring measures 37 % harmonic purity at 49.9 repeats a second.
+  **Playback is Web Audio, not `<audio loop>`.** Chrome implements `loop` by seeking the media back to
+  its start, and every seek re-opens the decoder: measured on the shipped file, a seek every 1114 ms
+  for a 1000 ms file, each emitting a `waiting` gap. On a screen that stays up for a memory dump that
+  is a dozen audible dropouts — the "sound stops mid-crash" bug. The ring is now played by an
+  `AudioBufferSourceNode` with `loopEnd` set to **one ring**, so the audio thread itself does what the
+  stuck DMA does (walk one ring, forever) with no seek and nothing to gap. This is playback of
+  captured PCM, not synthesis: the samples are the ones read out of the buffer that was playing, and
+  the only Web Audio nodes are a buffer source and a gain. The element path remains as a fallback for
+  when a context cannot be started.
+
+  The ring length is the one number in the project settled by **listening rather than measurement**:
+  60 ms and 5 ms were both rejected by ear (too slow, then a pure tone — 99 % of the energy on
+  harmonics of the repeat rate, which is as true of a synthesiser as of a buzz). 20 ms measures 37 %
+  harmonic purity at 49.9 repeats a second.
 - **The app's chrome.** The simulator now has the shell's own furniture: a working **menu bar**
   (File / Edit / View / Tools / Help, all backed by `showMenu`), a header with its title and build
   string, and the multi-pane **status bar** (`Ctrl+ScrollLock` state · scheduled crash · current
