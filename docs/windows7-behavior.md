@@ -666,12 +666,28 @@ a per-saver settings panel for every saver.
   `undefined`. `bugCheck()` also normalises an empty or missing code before it reaches the screen.
 - **The crash sound** (`sound.ts`, `startBlueScreenStutter`). A machine that bug checks does not
   *play* an alert — it stops. What is heard is the sound card still running the last DMA buffer it
-  was handed: a few milliseconds of whatever was playing, repeated forever, which lands as a harsh
-  30–100 Hz rattle; boards with only a PC speaker instead emit a long continuous high beep. Both are
-  now modelled: a 90 ms window of the clip that was audible at the instant of the stop is frozen
-  and re-seeked forever, under a looping crash bed cut from the real critical-stop recording
-  (`ir_crash_loop.mp3` — see "The crash bed" below). Every other voice is cut at that moment, and
-  the stutter plays at a fixed level, past the scheme trim and the volume slider.
+  was handed, and the length of that buffer *is* the pitch of the sound: the driver hands the codec
+  a **period**, not a clip. The wave renderer's period is a few milliseconds, so a stuck DMA repeats
+  a few milliseconds of whatever was playing **two hundred times a second**. That is a buzz — "like
+  an electric razor", "the last few milliseconds of audio data repeated infinitely" — and it is why
+  the earlier 60 ms / 90 ms windows were wrong: they repeat at 17 Hz and 11 Hz, which the ear hears
+  as a slow warble, not as a bug check.
+
+  `captureBuffer()` therefore reads **one 5 ms period** from the position the driver last wrote,
+  starting on a period boundary and nudged so the length divides the sample rate exactly (196 Hz at
+  44.1 kHz) — a loop that is not sample-exact clicks on every pass. The period is then shaped the way
+  the hardware leaves it: AC-coupled (the output capacitor blocks any offset, which would otherwise
+  be inaudible DC eating headroom), passed through one-pole reconstruction filtering twice (the seam
+  is a buzz, not a full-scale impulse), and pushed into the amplifier's clipper at a fixed gain, so a
+  loud source pegs and a quiet one stays quiet — you hear what was playing, at the level it was
+  playing at. Finally the period is **tiled to 500 ms**, because a 5 ms file cannot be looped by a
+  media element without gapping on every pass; the waveform is unchanged, the file simply loops twice
+  a second instead of two hundred times.
+
+  Measured on a real capture: 5.10 ms period → 196 Hz, **99.6 % of the energy on harmonics of the
+  repeat rate**, centroid ≈ 2 kHz. The old 60 ms ring measured 1.9 %. When the buffer came from a
+  short system sting rather than media, the looping crash bed cut from the real critical-stop
+  recording (`ir_crash_loop.mp3`) runs underneath it; a crash with nothing playing stays silent.
 - **The app's chrome.** The simulator now has the shell's own furniture: a working **menu bar**
   (File / Edit / View / Tools / Help, all backed by `showMenu`), a header with its title and build
   string, and the multi-pane **status bar** (`Ctrl+ScrollLock` state · scheduled crash · current

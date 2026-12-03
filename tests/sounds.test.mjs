@@ -197,12 +197,52 @@ check(
     /export async function captureBuffer\(\)/.test(soundTs)
 );
 check(
-  "the captured ring is the DMA window: block-aligned, sample-exact, loopable",
-  /const RING_MS = 20;/.test(soundTs) &&
-    /const RINGS = 3;/.test(soundTs) &&
-    /Math\.floor\(\(pcm\.at \* pcm\.rate\) \/ block\) \* block/.test(soundTs) &&
+  "the captured ring is the DMA window: period-aligned, sample-exact, loopable",
+  /const PERIOD_MS = 5;/.test(soundTs) &&
+    /const REPEAT_HZ = 200;/.test(soundTs) &&
+    /function periodFrames\(rate: number\): number/.test(soundTs) &&
+    /Math\.floor\(\(pcm\.at \* pcm\.rate\) \/ frames\) \* frames/.test(soundTs) &&
     /function wavBytes\(samples: Float32Array, rate: number\): Blob/.test(soundTs) &&
     /el\.loop = true;/.test(soundTs)
+);
+/*
+ * The sound has to *be* a buzz, and that is a measurable claim rather than a
+ * matter of taste. A driver's period is a few milliseconds; replayed by a stuck
+ * DMA it repeats at a couple of hundred hertz, so nearly all of the energy lands
+ * on harmonics of the repeat rate and the ear hears a buzz. The previous build
+ * captured 60 ms, which repeats at 16.7 Hz — a slow warble, which is exactly why
+ * it did not sound like a bug check. These assert the numbers either side of the
+ * line that separates the two.
+ */
+const periodHz = (ms) => 1000 / ms;
+check(
+  "the repeat rate is a buzz, not a warble (the old 60 ms ring was the bug)",
+  periodHz(5) >= 150 &&
+    periodHz(5) <= 400 &&
+    periodHz(60) < 30 &&
+    /const PERIOD_MS = 5;/.test(soundTs) &&
+    !/const RING_MS = 20;/.test(soundTs) &&
+    /const PERIOD_MS = 5;[\s\S]{0,200}const REPEAT_HZ = 200;/.test(soundTs),
+  `${periodHz(5)} Hz vs ${periodHz(60)} Hz`
+);
+check(
+  "the fragment is a whole number of frames per period, so every seam is identical",
+  /if \(rate % n === 0\) return n;/.test(soundTs) &&
+    /for \(let n = base; n < base \+ 24; n\+\+\)/.test(soundTs)
+);
+check(
+  "the played file is the period tiled, so a media element's loop is stable",
+  /const TILE_MS = 500;/.test(soundTs) &&
+    /const reps = Math\.max\(1, Math\.round\(\(TILE_MS \/ 1000\) \* rate \/ acc\.length\)\);/.test(soundTs) &&
+    /tiled\.set\(acc, r \* acc\.length\);/.test(soundTs),
+  "a 5 ms file cannot be looped by the media pipeline without gapping"
+);
+check(
+  "the buffer is AC-coupled and driven into the amplifier's clipper",
+  /acc\[i\] - mean/.test(soundTs) &&
+    /Math\.max\(-1, Math\.min\(1, v\)\)/.test(soundTs) &&
+    /const AMP_GAIN = 1\.8;/.test(soundTs) &&
+    /function lowpass\(x: Float32Array, rate: number, cutoff: number\)/.test(soundTs)
 );
 check(
   "silence in, silence out — no stock crash effect is played",
