@@ -80,117 +80,167 @@ type Pt = { x: number; y: number };
 type Path = { pts: Pt[]; w: number };
 
 /** A drawn run: its vertices and the weight band it is drawn at. */
-type Seg = { pts: Pt[]; w: number };
+type Seg = { pts: Pt[]; w: number; trunk?: boolean };
 
 /**
- * A channel, grown as a persistent-direction walk.
+ * The channel model.
  *
- * Midpoint displacement gives a uniformly wobbly line; a real return stroke is
- * the opposite — **long straight runs joined by sharp kinks**, because the
- * leader advances in discrete steps through whichever path the field offers and
- * then runs straight along it. So each step keeps the previous heading with a
- * strong bias and only occasionally snaps to a new one. Drawn upward from the
- * touchdown, so the ground end is exact and the far end lands wherever the cloud
- * happens to be.
+ * A lightning channel is not a squiggle and not a fractal tree. Two things
+ * matter, and the old generator had neither:
+ *
+ *  - **The trunk is built from few, long, near-straight runs.** A stepped
+ *    leader advances in a handful of big jumps through the strongest field and
+ *    then runs nearly straight along the ionised path; the visible bolt is
+ *    therefore a small number of long segments meeting at sharp angles, not a
+ *    line that wobbles a little at every pixel. Kinks are rare and large.
+ *  - **Branches leave at upward angles from those kinks, and taper.** A branch
+ *    forks from the trunk and runs *up and out* toward the cloud, one to three
+ *    times shorter than the trunk and a fraction of its width, itself breaking
+ *    into a couple of sub-branches. They are what make a bolt read as a bolt.
+ *
+ * Geometry is generated *downward* from the cloud with the terminal pinned
+ * exactly to the tap, so the strike always lands where the user touched.
  */
-function channel(
+
+/**
+ * Grow one run of channel and record it, plus everything that forks off it.
+ *
+ * The walk is **axis-guided**: `grow` climbs toward `axisX` (the vertical line
+ * through the point the strike started from) and keeps going until it clears
+ * the top of the screen, rather than for a fixed length. A fixed length is what
+ * made the old bolts stop in mid-air and wander off the side of the screen — a
+ * kink costs vertical progress, so "reach = height" is always too short, and
+ * nothing was pulling the run back toward the strike's own column.
+ *
+ * Each run is a handful of long, near-straight legs: the heading holds, then
+ * turns hard at a kink, and between kinks it is gently pulled back onto the
+ * axis. That is what a stepped leader looks like — not a per-pixel wobble.
+ */
+function grow(
   rand: () => number,
   from: Pt,
   heading: number,
+  axisX: number,
   length: number,
-  step: number,
-  kink: number,
+  wobble: number,
+  weight: number,
+  /** how many more levels of forking this run may produce */
+  depth: number,
   out: Seg[],
-  w: number,
 ) {
   const pts: Pt[] = [{ ...from }];
   let a = heading;
-  let cur = { ...from };
+  let cur = from;
   let travelled = 0;
-  const axis = heading;
-  while (travelled < length) {
-    /* One step of the walk. The heading takes a small random nudge, gets a
-       strong pull back toward the channel's axis (a real bolt is broadly
-       vertical: the cloud base is above the strike, not off to one side), and
-       is hard-clamped so it can never wander more than ~70° off it. A "kink"
-       step overrides that pull for one step, which is what produces the sharp
-       corners; the pull then drags it back, which is what produces the straight
-       runs between corners. */
-    if (rand() < kink) a += (rand() < 0.5 ? -1 : 1) * (0.5 + rand() * 1.1);
-    else a += (rand() - 0.5) * 0.9;
-    a += (axis - a) * 0.3;
-    const off = a - axis;
-    if (off > 1.2) a = axis + 1.2;
-    if (off < -1.2) a = axis - 1.2;
-    const l = step * (0.6 + rand() * 0.9);
-    cur = { x: cur.x + Math.cos(a) * l, y: cur.y + Math.sin(a) * l };
-    pts.push(cur);
-    travelled += l;
-    /* a branch leaves a kink more readily than a straight run — that is where
-       the field broke down. Branches stay shorter and thinner than the trunk. */
-    if (out.length < 44 && rand() < 0.055) {
-      const side = rand() < 0.5 ? -1 : 1;
-      const ang = a + side * (0.45 + rand() * 0.85);
-      const branch: Seg[] = [];
-      channel(rand, cur, ang, length * (0.16 + rand() * 0.3), step * 0.85, 0.16, branch, Math.max(0.28, w * 0.55));
-      out.push(...branch);
+  const first = out.length;
+  const top = -window.innerHeight * 0.08;
+  const forkable = weight > 0.9;
+  /* Legs are short and the turns are mostly small with the occasional hard
+     kink. Wide, regular legs are what made the old channel read as a wireframe
+     polygon rather than as a discharge: real stepped leaders are a dense series
+     of small deflections with a few violent ones. */
+  let toKink = length * (0.07 + rand() * 0.07);
+  while (travelled < length && cur.y > top) {
+    const step = Math.min(toKink, length - travelled);
+    /* `wobble` is the reseed: a fraction of a degree of extra drift, which moves
+       the drawn path a couple of pixels along an otherwise identical geometry.
+       That is the flicker of a channel being re-ionised — not a new bolt. */
+    const prev = cur;
+    cur = { x: cur.x + Math.cos(a + wobble) * step, y: cur.y + Math.sin(a + wobble) * step };
+    /* A long leg drawn as one straight line is the single thing that most makes
+       a generated bolt look *drawn*. Every leg gets a couple of intermediate
+       vertices pushed a few pixels off the axis, which is the fine sawtooth a
+       real channel has inside each of its big kinks. */
+    const nx = -Math.sin(a), ny = Math.cos(a);
+    const parts = rand() < 0.55 ? 2 : 3;
+    for (let q = 1; q < parts; q++) {
+      const f = q / parts;
+      const j = (rand() - 0.5) * length * 0.0055;
+      pts.push({ x: prev.x + (cur.x - prev.x) * f + nx * j, y: prev.y + (cur.y - prev.y) * f + ny * j });
     }
+    pts.push(cur);
+    travelled += step;
+    toKink = length * (0.07 + rand() * 0.07);
+
+    /* Branches are the opposite of the trunk: few, short, thin and dim, forking
+       off *down-and-out* and dying within a fifth of the trunk's run. Before,
+       every level forked at nearly the trunk's weight in every direction, which
+       produced a spider web that hid the bolt instead of framing it. */
+    if (depth > 0 && rand() < (forkable ? 0.5 : 0.15)) {
+      const side = rand() < 0.5 ? -1 : 1;
+      const fork = a + side * (0.45 + rand() * 0.6);
+      /* a branch is short and dies quickly: 6–16 % of the trunk's run, with a
+         hard zig-zag of its own so it reads as a fork rather than as a straight
+         spur sticking out of the trunk */
+      const bl = length * (0.1 + rand() * 0.16);
+      grow(rand, cur, fork, cur.x + side * length * 0.13, bl, wobble, weight * 0.44, 0, out);
+    }
+    /* the heading: a small deflection most of the time, a hard kink now and then */
+    const hard = rand() < 0.3;
+    a += (rand() < 0.5 ? -1 : 1) * (hard ? 0.6 + rand() * 0.8 : 0.16 + rand() * 0.4);
+    /* ...then a *gentle* pull back toward the direction the run started in (not
+       toward "straight down": these runs climb, and pulling toward +90° turned
+       every bolt around and sent it arcing off the side of the screen) and a
+       weak one toward the column the run belongs to. */
+    a += (heading - a) * 0.1;
+    /* the column pull is what keeps the trunk climbing instead of wandering
+       off to the side of the frame: a strike has to leave the top of the
+       screen, not the left edge */
+    a += (axisX - cur.x) * (forkable ? 0.0022 : 0.0009);
   }
-  out.unshift({ pts, w });
+  /* Taper. A real channel is widest where it enters the frame and thins toward
+     the ground, and a branch narrows to nothing along its length. The run is
+     therefore emitted as overlapping slices at decreasing weight, and `toPath`
+     buckets them into three strokes: full trunk, mid, hairline. This is also
+     what finally kills the "wire" look — a constant-width stroke was the single
+     biggest tell that the bolt was drawn rather than discharged. */
+  /* `pts[0]` is the terminal (the tap) and the last point is the sky, so the
+     slices run ground → cloud with the weight rising the same way: a channel is
+     brightest and widest where it enters the frame and narrows as it approaches
+     the ground. Slices overlap by one vertex so the stroke stays continuous. */
+  const bands = weight > 0.9 ? 4 : 3;
+  for (let b = 0; b < bands; b++) {
+    const a0 = b === 0 ? 0 : Math.floor((pts.length - 1) * (b / bands));
+    const a1 = b === bands - 1 ? pts.length : Math.ceil((pts.length - 1) * ((b + 1) / bands)) + 1;
+    if (a1 - a0 < 2) continue;
+    const f = (b + 0.5) / bands;
+    out.splice(first + b, 0, { pts: pts.slice(a0, a1), w: weight * (0.45 + 0.55 * f), trunk: weight > 0.9 });
+  }
 }
 
 /**
- * A whole strike. Lightning goes **down**: the leader is initiated at the cloud
- * base and propagates toward the ground, so every channel here is drawn from a
- * point above the horizon downward, and the point it lands on is the tap. The
- * trunk starts at the cloud and ends at the ground; the taper runs the same way
- * — widest at the cloud, a hair at the touchdown.
+ * A whole strike, grown *upward from the tap*.
  *
- * (It used to be grown upward *from* the tap, which drew exactly the same
- * geometry backwards. The tell was the tip: a real strike has its fine,
- * branching end in the cloud and its sharp terminal at the ground, and an
- * upward walk puts them the wrong way round.)
+ * Growing from the ground is what makes the strike land exactly where the user
+ * touched: the terminal vertex is the tap by construction, instead of being
+ * bent into place afterwards (which used to leave a straight "jump" line to the
+ * touchdown, since the walk had already wandered away from it).
+ *
+ * `sx, sy` is the touchdown. The trunk climbs past the top of the screen so the
+ * bolt always reads as coming out of the sky rather than stopping in mid-air.
  */
-function buildChannel(seed: number, w: number, h: number, sx: number, sy: number): Seg[] {
+function buildChannel(seed: number, w: number, h: number, sx: number, sy: number, wobble = 0): Seg[] {
   const rand = rng(seed);
   const out: Seg[] = [];
-  /* the cloud end sits above the landing point, never below it; `reach` is the
-     full length of the channel from cloud base to ground */
-  const reach = Math.max(h * 0.5, Math.min(h * 1.05, sy + h * 0.2));
-  const step = Math.max(14, h * 0.028);
-  /* looking down: +90° is straight down the screen */
-  const DOWN = Math.PI / 2;
+  const UP = -Math.PI / 2;
+  const span = Math.abs(sy - -h * 0.08) * 1.6;
 
-  /* the trunk: from the cloud base down to the tap */
-  const lean = (rand() - 0.5) * 0.5;
-  const head = { x: sx - Math.sin(lean) * reach, y: sy - Math.cos(lean) * reach };
-  channel(rand, head, DOWN + lean, reach, step, 0.14, out, 1.3);
+  /* ---- the trunk, ending exactly on the tap ---------------------------- */
+  grow(rand, { x: sx, y: sy }, UP + (rand() - 0.5) * 0.16, sx, span, wobble, 1.25, 1, out);
 
-  /* a sibling leader in the same flash, a little to one side, its own cloud
-     end and its own ground contact */
-  if (rand() < 0.7) {
+  /* ---- a second leader in the same flash: clearly dimmer, off to one side -- */
+  if (rand() < 0.6) {
     const side = rand() < 0.5 ? -1 : 1;
-    const off = w * (0.05 + rand() * 0.13);
-    const len = reach * 0.7;
-    const lean2 = (rand() - 0.5) * 0.7;
-    const groundX = sx + side * off;
-    const groundY = sy + rand() * h * 0.06;
-    const head2 = { x: groundX - Math.sin(lean2) * len, y: groundY - Math.cos(lean2) * len };
-    channel(rand, head2, DOWN + lean2, len, step, 0.15, out, 0.62);
+    const x2 = sx + side * w * (0.05 + rand() * 0.1);
+    const y2 = sy + rand() * h * 0.03;
+    grow(rand, { x: x2, y: y2 }, UP + (rand() - 0.5) * 0.3, x2, span * 0.8, wobble, 0.5, 0, out);
   }
-  /* a far-field leader, further away and higher up — it never reaches ground */
-  if (rand() < 0.38) {
+  /* ---- a far-field stroke, higher up and never reaching the ground ------ */
+  if (rand() < 0.4) {
     const side = rand() < 0.5 ? -1 : 1;
-    const off = w * (0.22 + rand() * 0.3);
-    const len = reach * 0.5;
-    const lean3 = (rand() - 0.5) * 0.9;
-    /* keep the whole run inside the screen: the cloud end must not start off
-       the top or the side, or the channel reads as a cut line */
-    const spanX = Math.abs(Math.sin(lean3)) * len;
-    const groundX = Math.min(w * 0.94 - spanX - (side < 0 ? 0 : 0), Math.max(w * 0.06 + spanX, sx + side * off));
-    const groundY = Math.min(h * 0.92, Math.max(len * 1.04, sy - h * (0.1 + rand() * 0.3)));
-    const head3 = { x: groundX - Math.sin(lean3) * len, y: groundY - Math.cos(lean3) * len };
-    channel(rand, head3, DOWN + lean3, len, step * 1.1, 0.17, out, 0.42);
+    const gy = Math.min(h * 0.86, sy - h * (0.06 + rand() * 0.2));
+    const gx = Math.min(w * 0.9, Math.max(w * 0.1, sx + side * w * (0.18 + rand() * 0.22)));
+    grow(rand, { x: gx, y: gy }, UP + (rand() - 0.5) * 0.4, gx, span * 0.7, wobble, 0.4, 0, out);
   }
   return out;
 }
@@ -198,25 +248,48 @@ function buildChannel(seed: number, w: number, h: number, sx: number, sy: number
 /**
  * Flatten the strike into path data.
  *
- * A real channel is thickest near the cloud and tapers to a hair at the ground,
- * so the trunk is emitted as one path per width band rather than all at one
- * weight. `bands` is [d for the main body, d for the core, d for the thin tips].
+ * Three bands, because a real channel is not one line at one weight: the trunk
+ * carries a wide dim body, a bright core inside it, and the branches are drawn
+ * as hairlines. The tips are the *ends* of every run, which fade out rather
+ * than stopping dead.
  */
-function toPath(paths: Seg[]): { body: string; core: string; tips: string } {
+function toPath(paths: Seg[]): { body: string; thin: string; core: string; tips: string; glow: string } {
   const body: string[] = [];
+  const thin: string[] = [];
+  const core: string[] = [];
   const tips: string[] = [];
-  for (const p of paths) {
-    const target = p.w >= 0.95 ? body : tips;
+  const glow: string[] = [];
+  const trace = (pts: Pt[]) => {
     let d = "";
-    for (let i = 0; i < p.pts.length; i++) {
-      const q = p.pts[i];
-      if (i === 0) d += "M" + q.x.toFixed(1) + " " + q.y.toFixed(1);
-      else d += "L" + q.x.toFixed(1) + " " + q.y.toFixed(1);
+    for (let i = 0; i < pts.length; i++) {
+      const q = pts[i];
+      d += (i === 0 ? "M" : "L") + q.x.toFixed(1) + " " + q.y.toFixed(1);
     }
-    target.push(d);
+    return d;
+  };
+  for (const p of paths) {
+    if (p.pts.length < 2) continue;
+    const d = trace(p.pts);
+    /* Only the trunk carries the halo and the white core. Everything else is a
+       branch: one thin path with no filter and no blend, which is both what a
+       branch looks like and what keeps the strike cheap to paint. */
+    /* The trunk is the only thing that carries the halo, and it carries it all
+       the way up — gating the glow on absolute width meant only the topmost
+       slice, usually the part already off-screen, ever glowed. The white core is
+       narrower still: a channel is white-hot where it is widest and cools as it
+       approaches the ground, so the lower trunk shifts down to the thin stroke
+       instead of running at full weight all the way to the tap. */
+    if (p.trunk) {
+      glow.push(d);
+      if (p.w >= 0.85) { body.push(d); core.push(d); }
+      else thin.push(d);
+    } else if (p.w >= 0.45) thin.push(d);
+    else tips.push(d);
   }
-  const bodyD = body.join("");
-  return { body: bodyD, core: bodyD, tips: tips.join("") };
+  return {
+    body: body.join(""), thin: thin.join(""), core: core.join(""),
+    tips: tips.join(""), glow: glow.join(""),
+  };
 }
 
 /**
@@ -573,12 +646,16 @@ export function LightningTapTap({ win }: { win: Win }) {
    * renders and reconciliations a second for no reason — the browser can move
    * an attribute far more cheaply than React can re-render a tree.
    */
+  const glowRef = useRef<SVGPathElement>(null);
   const boltRef = useRef<SVGPathElement>(null);
   const coreRef = useRef<SVGPathElement>(null);
+  const thinRef = useRef<SVGPathElement>(null);
   const tipsRef = useRef<SVGPathElement>(null);
   const seedRef = useRef(0);
   const rafRef = useRef(0);
   const [active, setActive] = useState(false);
+  /* where the last channel hit the ground, for the ground burst */
+  const [land, setLand] = useState<{ x: number; y: number; k: number } | null>(null);
   const [fading, setFading] = useState(false);
 
   const strike = useCallback((sx: number, sy: number) => {
@@ -587,47 +664,110 @@ export function LightningTapTap({ win }: { win: Win }) {
     const seed = (Math.random() * 0x7fffffff) | 0;
     seedRef.current = seed;
     setActive(true);
-    setFlash(1);
     setHint(false);
-    if (sound) playThunder(0.9 + Math.random() * 0.3);
 
     /* paint the first frame immediately, then reseed on the frame clock */
-    const paint = (s: number) => {
-      const p = toPath(buildChannel(s, w, h, sx, sy));
+    const paint = (s: number, wobble: number) => {
+      const p = toPath(buildChannel(s, w, h, sx, sy, wobble));
+      if (glowRef.current) glowRef.current.setAttribute("d", p.glow);
       if (boltRef.current) boltRef.current.setAttribute("d", p.body);
       if (coreRef.current) coreRef.current.setAttribute("d", p.core);
+      if (thinRef.current) thinRef.current.setAttribute("d", p.thin);
       if (tipsRef.current) tipsRef.current.setAttribute("d", p.tips);
     };
-    paint(seed);
+
+    /* ---------------------------------------------------------------
+       A strike is a *train of return strokes*, not one long flash.
+
+       What you see in a real cloud-to-ground flash: a faint, fast stepped
+       leader finds the channel, then 2–4 return strokes run back up it, each
+       one brightening the *whole* channel again. Between strokes the channel
+       is still there — dim, ionised, cooling. The old code had one channel and
+       one 420 ms fade, so it read as a camera flash with a scribble in it.
+
+       So: STROKES discrete re-lights of the same geometry, a dim glow that
+       persists between them, and the whole thing over in about a third of a
+       second. Each stroke re-perturbs the geometry slightly, which is the
+       channel re-ionising along the same path.
+       --------------------------------------------------------------- */
+    const k = flashLen / 100;
+    const strokes = 2 + Math.floor(Math.random() * 2); // 2–3
+    let t = 0;
+    const times: number[] = [];
+    for (let i = 0; i < strokes; i++) {
+      /* first return stroke ~50–80 ms after the tap (the leader's travel),
+         then 70–120 ms between strokes — that spacing is what the eye reads as
+         separate flickers rather than as one strobe */
+      t += i === 0 ? 55 + Math.random() * 25 : 55 + Math.random() * 40;
+      times.push(Math.round(t * k));
+    }
+    /* the channel outlives the last stroke a little, cooling down */
+    const last = times[times.length - 1];
+    const life = last + 150 * k;
+    /* The exposure as a list of instants rather than a fixed CSS animation:
+       each stroke is a peak, and each peak decays to an ember that is still
+       visibly lit, so the channel never blinks out between strokes. */
+    const ember = 0.3;
+    const env: Array<[number, number]> = [];
+    times.forEach((at, i) => {
+      env.push([at, i === 0 ? 1 : 0.72 + Math.random() * 0.32]);
+      env.push([at + 26, ember]);
+    });
+    env.push([life, 0]);
+
+    paint(seed, 0);
+    setLand({ x: sx, y: sy, k: seed });
+    const timers: number[] = [];
+    env.forEach(([at, amp]) => {
+      timers.push(window.setTimeout(() => {
+        setFlash(amp);
+        /* every return stroke re-ionises the *same* channel: re-walk it so the
+           path shifts a couple of pixels. A cooling ember does not move. */
+        if (amp > ember) paint(seed, (Math.random() - 0.5) * 0.05);
+      }, at));
+    });
+
+    /* the channel's own opacity tracks the strokes directly instead of a
+       separate CSS ramp, so the fade and the light cannot drift apart */
     cancelAnimationFrame(rafRef.current);
     const started = performance.now();
-    let last = started;
+    let lastPaint = started;
     const reseed = (now: number) => {
-      if (now - last >= RESEED_MS) {
-        last = now;
-        /* a fresh walk of the same strike: the trunk moves a few pixels and the
-           branches re-form, which is the flicker of a real channel being
-           re-ionised on each return stroke */
-        paint(seed + ((Math.random() * 1e6) | 0));
+      /* only re-walk while a stroke is actually lit; a cooling channel does not
+         need 100 path rewrites a second */
+      if (now - lastPaint >= RESEED_MS) {
+        lastPaint = now;
+        paint(seed, (Math.random() - 0.5) * 0.05);
       }
-      if (now - started < CHANNEL_MS) rafRef.current = requestAnimationFrame(reseed);
+      if (now - started < life) rafRef.current = requestAnimationFrame(reseed);
     };
     rafRef.current = requestAnimationFrame(reseed);
 
-    window.setTimeout(() => setFlash((f) => Math.min(f, 0.35)), 90 * (flashLen / 100));
-    window.setTimeout(() => setFlash(0), CHANNEL_MS * (flashLen / 100));
-    /* the exposure curve: the flash is a spike, the channel keeps flickering,
-       then it dims out over the last third of its life instead of vanishing.
-       The channel is gone after CHANNEL_MS — the shake outlives it on its own
-       clock (SHAKE_MS) and is driven by the kick below, not by this teardown. */
-    window.setTimeout(() => setFading(true), CHANNEL_MS - 140);
-    window.setTimeout(() => { setActive(false); setFading(false); }, CHANNEL_MS);
+    timers.push(window.setTimeout(() => setFading(true), life - 60 * k));
+    timers.push(window.setTimeout(() => { setActive(false); setFading(false); }, life));
+
+    /* thunder arrives by distance, not with the flash: light needs microseconds
+       to cross a few kilometres, sound needs seconds. A close strike is a
+       crack, a far one is a long low rumble — so both the delay and the weight
+       of the sound are derived from how far away this one was. */
+    if (sound) {
+      const km = 0.4 + Math.random() * 3.6;
+      const delay = (km / 0.343) * 1000;
+      const near = 1 - Math.min(1, km / 4);
+      const boom = window.setTimeout(() => playThunder(0.55 + near * 0.45 + Math.random() * 0.12), Math.min(9000, delay));
+      timers.push(boom);
+    }
 
     strikes.current += 1;
     setCount(strikes.current);
+    /* a new tap supersedes the previous train: cancel its pending strokes so two
+       storms' worth of timers cannot pile up on one channel */
+    clearTimers.current?.();
+    clearTimers.current = () => timers.forEach((tt) => window.clearTimeout(tt));
   }, [flashLen, sound]);
 
-  useEffect(() => () => cancelAnimationFrame(rafRef.current), []);
+  const clearTimers = useRef<(() => void) | null>(null);
+  useEffect(() => () => { cancelAnimationFrame(rafRef.current); clearTimers.current?.(); }, []);
 
   /* the shake: one rAF driver, random axis, written straight to the layer */
   const shakeRef = useRef<HTMLDivElement>(null);
@@ -737,20 +877,52 @@ export function LightningTapTap({ win }: { win: Win }) {
       {/* the storm. It is the only layer that shakes. There is no painted sky:
           the storm sits on whatever was on screen when it started (see
           captureBackdrop), dimmed just enough for the channel to read. */}
-      <div className={"lt-world" + (blur && !autoOff ? "" : " no-blur") + (fading ? " fading" : "")} ref={shakeRef}>
+      <div
+        className={"lt-world" + (blur && !autoOff ? "" : " no-blur") + (fading ? " fading" : "")}
+        ref={shakeRef}
+        style={{ "--lt-lit": flash } as React.CSSProperties}
+      >
         <div className="lt-sky" style={backdrop ? { backgroundImage: `url(${backdrop})` } : undefined} />
         <svg className="lt-channel-wrap" width="100%" height="100%" viewBox={`0 0 ${vp.w} ${vp.h}`} preserveAspectRatio="none" aria-hidden>
+          {/* The two blurs the channel needs, defined once. A Gaussian on the
+              *stroke geometry* costs one small offscreen raster per stroke, not
+              a full-screen pass, which is why the discharge can afford a real
+              glow while the old full-layer `filter: blur()` could not. */}
+          <defs>
+            <filter id="lt-glow" x="-40%" y="-40%" width="180%" height="180%">
+              <feGaussianBlur stdDeviation="8" />
+            </filter>
+            <filter id="lt-soft" x="-12%" y="-12%" width="124%" height="124%">
+              <feGaussianBlur stdDeviation="1.1" />
+            </filter>
+          </defs>
           {active && (
             <>
-              {/* the channel itself: one hairline, no bloom, no blur filter on
-                  the stroke — a real channel photographed is a line, and the
-                  light around it is the exposure, not a halo */}
+              {/* The discharge: the ionised air around the trunk is lit, and
+                  that halo is what makes a photograph of lightning glow rather
+                  than look like a scratch. It is a *stroke*, not a CSS blur —
+                  one wide, very transparent, blurred path that scales with the
+                  viewBox, so it costs one rasterisation per stroke and nothing
+                  per frame. */}
+              <path ref={glowRef} className="lt-halo" d="" />
               <path ref={boltRef} className="lt-channel" d="" />
+              <path ref={thinRef} className="lt-thin" d="" />
               <path ref={coreRef} className="lt-core" d="" />
               <path ref={tipsRef} className="lt-tips" d="" />
             </>
           )}
         </svg>
+        {/* The touchdown: a real strike does not just end in the air, it dumps
+            its charge into whatever it hit. A small radial burst at the exact
+            landing point sells the contact far more than extra channel does,
+            and it is one composited layer. */}
+        {active && land && (
+          <div
+            className="lt-ground"
+            key={"g" + land.k}
+            style={{ left: land.x, top: land.y, opacity: flash * 0.55 }}
+          />
+        )}
         <div className="lt-vignette" />
       </div>
 
@@ -760,7 +932,7 @@ export function LightningTapTap({ win }: { win: Win }) {
         {MOTION.map((i) => <i key={i} />)}
       </div>
 
-      <div className={"lt-flash" + (active ? " on" : "")} key={"f" + flash + count} style={{ opacity: flash * 0.5 }} />
+      <div className={"lt-flash" + (active ? " on" : "")} style={{ opacity: flash * 0.18 }} />
 
       {/* ---------------------------------------------------- bubbles */}
       <Bubble className={"lt-ctl" + (collapsed ? " mini" : "")} pos={ctrlPos} setPos={setCtrlPos} title="Lightning Tap Tap — controls">
@@ -781,8 +953,14 @@ export function LightningTapTap({ win }: { win: Win }) {
               <input type="checkbox" checked={blur} onChange={(e) => setBlur(e.target.checked)} />
               <span>Realistic motion blur{autoOff ? " (off: slow GPU)" : ""}</span>
             </label>
-            <div className="lt-row"><span>Shake</span><Slider value={shake} min={0} max={200} onChange={setShake} /><em>{shake}%</em></div>
-            <div className="lt-row"><span>Flash</span><Slider value={flashLen} min={25} max={250} onChange={setFlashLen} /><em>{flashLen}%</em></div>
+            <div className="lt-slide">
+              <div className="lt-slide-cap"><span>Shake</span><em>{shake}%</em></div>
+              <Slider value={shake} min={0} max={200} onChange={setShake} />
+            </div>
+            <div className="lt-slide">
+              <div className="lt-slide-cap"><span>Flash</span><em>{flashLen}%</em></div>
+              <Slider value={flashLen} min={25} max={250} onChange={setFlashLen} />
+            </div>
             <label className="lt-row">
               <input type="checkbox" checked={sound} onChange={(e) => setSound(e.target.checked)} />
               <span>Thunder</span>

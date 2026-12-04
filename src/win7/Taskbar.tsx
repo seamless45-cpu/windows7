@@ -608,7 +608,10 @@ function Flyouts() {
           </div>
         </div>
         <div className="vol-slider-wrap">
-          <div className="vol-slider"><Slider vertical value={s.muted ? 0 : s.volume} onChange={(v) => { setSettings({ volume: v, muted: false }); playSys("ding"); }} style={{ writingMode: "vertical-lr", direction: "rtl", height: 100 } as React.CSSProperties} /></div>
+          {/* The Windows volume flyout is a *tall* vertical trackbar — about
+              110 px of travel — with the thumb on the outside of the well, not a
+              small horizontal slider stood on end. */}
+          <div className="vol-slider"><Slider vertical value={s.muted ? 0 : s.volume} onChange={(v) => { setSettings({ volume: v, muted: false }); playSys("ding"); }} style={{ writingMode: "vertical-lr", direction: "rtl", height: 118 } as React.CSSProperties} /></div>
         </div>
         <div className="vol-row">
           <button className="vol-btn" onClick={() => { setSettings({ muted: !s.muted }); playSys("ding"); }} title={s.muted ? "Unmute speakers" : "Mute speakers"}><Icon name={s.muted ? "speakerMute" : "speaker"} size={18} /></button>
