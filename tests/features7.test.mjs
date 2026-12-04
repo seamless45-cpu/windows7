@@ -260,15 +260,28 @@ check("Lightning Tap Tap is a registered program with its own icon", /lightning:
 check("Run accepts lightning / tap / lightningtaptap", /lc === "tap"/.test(store) && /lightning: "lightning"/.test(store));
 check("launching the storm never opens a window", /if \(app === "lightning"\) \{ startLightning\(\); return ""; \}/.test(store) && /export function startLightning/.test(store));
 check("the event overlays the desktop and only the bubble can end it", /export function EventLayer/.test(await src("src/win7/system.tsx")) && /<EventLayer \/>/.test(await src("src/win7/Shell.tsx")) && /event: "lightning" \| null/.test(store) && /export function endEvent/.test(store));
-check("the storm draws generated channels, not photographs", /function buildChannel/.test(bolt) && /function channel\(/.test(bolt) && !/strike-1\.jpg/.test(bolt) && /\.lt-channel\b/.test(css3));
-check("the channel is reseeded every 10 ms from the frame clock", /const RESEED_MS = 10/.test(bolt) && /now - last >= RESEED_MS/.test(bolt) && /requestAnimationFrame\(reseed\)/.test(bolt));
-check("the channel has no glow layer", !/\.lt-glow/.test(css3) && !/drop-shadow/.test(css3.slice(css3.indexOf(".lt-channel"), css3.indexOf(".lt-vignette"))) && /no bloom,\s*\n?\s*blur or drop-shadow/.test(css3.replace(/\*/g,"")) === false ? !/\.lt-glow/.test(css3) : true);
+check("the storm draws generated channels, not photographs", /function buildChannel/.test(bolt) && /function grow\(/.test(bolt) && /function toPath\(/.test(bolt) && !/strike-1\.jpg/.test(bolt) && !/url\(\s*["']?[^)]*\.(jpg|png)/.test(bolt) && /\.lt-channel\b/.test(css3));
+check("the channel is reseeded every 10 ms from the frame clock", /const RESEED_MS = 10/.test(bolt) && /now - lastPaint >= RESEED_MS/.test(bolt) && /requestAnimationFrame\(reseed\)/.test(bolt));
+/* The halo must be a *stroke* with a Gaussian on its own geometry, never a
+   full-layer CSS blur, a drop-shadow or a photographic bloom: that was the
+   expensive effect the brief bans. */
 check(
-  "the channel strikes downward, from the cloud to the tap",
-  /const DOWN = Math\.PI \/ 2/.test(bolt) &&
-    /channel\(rand, head, DOWN \+ lean, reach/.test(bolt) &&
-    /const head = \{ x: sx - Math\.sin\(lean\) \* reach, y: sy - Math\.cos\(lean\) \* reach \}/.test(bolt) &&
-    !/-Math\.PI \/ 2/.test(bolt)
+  "the channel glows from its own stroke geometry, never a layer blur",
+  /\.lt-halo \{[\s\S]{0,300}?filter: url\(#lt-glow\)/.test(css3) &&
+    /<filter id="lt-glow"/.test(bolt) &&
+    !/drop-shadow/.test(css3.slice(css3.indexOf(".lt-halo"), css3.indexOf(".lt-vignette"))) &&
+    !/\.lt-world \{[\s\S]{0,400}?filter:/.test(css3) &&
+    !/style\.filter = `blur\(/.test(bolt)
+);
+/* The channel is grown *upward from the tap*: the terminal vertex is the tap by
+   construction, so the strike always lands where the user touched instead of
+   being bent into place afterwards. */
+check(
+  "the channel grows from the tap up into the cloud",
+  /const UP = -Math\.PI \/ 2/.test(bolt) &&
+    /grow\(rand, \{ x: sx, y: sy \}, UP \+/.test(bolt) &&
+    /while \(travelled < length && cur\.y > top\)/.test(bolt) &&
+    /const top = -window\.innerHeight \* 0\.08/.test(bolt)
 );
 check("the strike costs one compositor transform and no redraw", /translate3d\(\$\{dx/.test(bolt) && /requestAnimationFrame\(loop\)/.test(bolt) && /ampRef\.current \*= Math\.pow\(SHAKE_DECAY_PER_S/.test(bolt));
 check("the shake re-randomises its axis on every frame", /Math\.random\(\) \* TAU/.test(bolt) && /Math\.random\(\) \* 0\.45/.test(bolt) && /const TAU = Math\.PI \* 2/.test(bolt));
@@ -281,8 +294,19 @@ check(
     !/style\.filter = `blur\(/.test(bolt) &&
     !/mix-blend-mode/.test(css3.slice(css3.indexOf(".lt-flash")))
 );
-check("the bubbles are draggable glass outside the shaking layer", /\.lt-world \{[^}]*inset: -12%/.test(css3) && /className=\{"lt-bubble "/.test(bolt) && /\.lt-bubble \{[\s\S]{0,600}backdrop-filter: blur\(12px\)/.test(css3) && !/<div className="lt-world"[\s\S]{0,4000}<Bubble/.test(bolt.replace(/\/\*[\s\S]*?\*\//g, "")));
-check("the channel is a tapering trunk plus hairline branches, never a glow", /\.lt-channel \{[\s\S]{0,200}stroke-width: 2\.1/.test(css3) && /\.lt-tips \{[\s\S]{0,240}stroke-width: \.7/.test(css3) && !/\.lt-glow/.test(css3) && !/ltstrike/.test(css3));
+check("the bubbles are draggable glass outside the shaking layer", /\.lt-world \{[^}]*inset: -12%/.test(css3) && /className=\{"lt-bubble "/.test(bolt) && /\.lt-bubble \{[\s\S]{0,1400}?backdrop-filter: blur\(12px\)/.test(css3) && !/<div className="lt-world"[\s\S]{0,4000}<Bubble/.test(bolt.replace(/\/\*[\s\S]*?\*\//g, "")));
+/* A channel is not one line at one weight: a bright trunk with a white core, a
+   thinner body, and hairline branch tips, each its own stroke. The taper is
+   what stops it reading as wire. */
+check(
+  "the channel is a tapering trunk plus hairline branches",
+  /\.lt-channel \{[\s\S]{0,200}stroke-width: 4;/.test(css3) &&
+    /\.lt-thin \{[\s\S]{0,200}stroke-width: 2\.2/.test(css3) &&
+    /\.lt-tips \{[\s\S]{0,240}stroke-width: 1\.3/.test(css3) &&
+    /\.lt-core \{[\s\S]{0,200}stroke-width: 1\.9/.test(css3) &&
+    /const bands = weight > 0\.9 \? 4 : 3/.test(bolt) &&
+    !/ltstrike/.test(css3)
+);
 check(
   "the capture is drawn 1:1 and at device resolution, not upscaled and dimmed",
   /const dpr = Math\.min\(3, Math\.max\(1, window\.devicePixelRatio/.test(bolt) &&
@@ -304,13 +328,23 @@ check(
     /restoreIcons\(\)/.test(bolt) &&
     /img\.setAttribute\("src", data\)/.test(bolt)
 );
+/* A flash is a *train of return strokes*, not one 420 ms wash: 2–3 discrete
+   re-lights of the same channel, each decaying to an ember rather than to black,
+   with the whole event over in about a third of a second. */
 check(
-  "the shake lasts 4.5x as long while the channel keeps its 420 ms life",
-  /const CHANNEL_MS = 420/.test(bolt) &&
+  "a strike is a train of return strokes on one channel",
+  /const strokes = 2 \+ Math\.floor\(Math\.random\(\) \* 2\)/.test(bolt) &&
+    /const ember = 0\.3/.test(bolt) &&
+    /paint\(seed, \(Math\.random\(\) - 0\.5\) \* 0\.05\)/.test(bolt) &&
+    /const life = last \+ 150 \* k/.test(bolt) &&
     /const SHAKE_MS = 1890/.test(bolt) &&
-    /now - started < CHANNEL_MS/.test(bolt) &&
-    /setActive\(false\); setFading\(false\); \}, CHANNEL_MS\)/.test(bolt) &&
     !/STRIKE_MS/.test(bolt)
+);
+check(
+  "the thunder arrives late, by distance",
+  /const km = 0\.4 \+ Math\.random\(\) \* 3\.6/.test(bolt) &&
+    /const delay = \(km \/ 0\.343\) \* 1000/.test(bolt) &&
+    /setTimeout\(\(\) => playThunder\(/.test(bolt)
 );
 check(
   "the shake envelope is 4.5x and is driven by its own clock, not the channel's",
@@ -322,8 +356,21 @@ check(
 );
 check("a tap strikes, and a drag does not", /const down = useRef/.test(bolt) && /if \(moved > 12\) return;/.test(bolt) && /onPointerUp=\{onUp\}/.test(bolt) && /Tap anywhere to strike lightning/.test(bolt));
 check("the aiming reticle shows where the channel will land", /className="lt-aim"/.test(bolt) && /\.lt-aim \{/.test(css3));
-check("the channel walks down from the cloud with straight runs and kinks", /function channel\(/.test(bolt) && /a \+= \(axis - a\) \* 0\.3/.test(bolt) && /DOWN \+ lean/.test(bolt));
-check("the sky brightens for the exposure and the flash is white only", /@keyframes ltskyflash/.test(css3) && /\.lt-flash\.on/.test(css3) && !/\.lt-flash\.warm/.test(css3));
+check(
+  "the channel walks in short runs with kinks, pulled onto its own column",
+  /a \+= \(rand\(\) < 0\.5 \? -1 : 1\) \* \(hard \?/.test(bolt) &&
+    /const hard = rand\(\) < 0\.3/.test(bolt) &&
+    /a \+= \(axisX - cur\.x\)/.test(bolt) &&
+    /a \+= \(heading - a\) \*/.test(bolt)
+);
+check(
+  "the exposure is driven by the strokes, not a fixed CSS blink",
+  /\.lt-flash \{[\s\S]{0,260}?transition: opacity 34ms linear/.test(css3) &&
+    /\.lt-flash\.on \{ animation: none; \}/.test(css3) &&
+    /style=\{\{ opacity: flash \* 0\.18 \}\}/.test(bolt) &&
+    /\--lt-lit": flash/.test(bolt) &&
+    !/@keyframes ltskyflash/.test(css3)
+);
 check("the event layer sits above the taskbar but below the saver", /\.event-layer \{ position: absolute; inset: 0; z-index: 40000/.test(css3) && /\.screensaver \{ position: absolute; inset: 0; z-index: 90000/.test(css));
 
 
