@@ -1,6 +1,7 @@
 "use client";
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { useStore, setState, getState, login, restart, shutdown, sleep, wake, lock, children, bugCheck, reboot, lsGet, focusWin, resumeFromHibernate, hibernate, cancelSecureAttention, secureAttention, logoff, openApp, openCP, type Win } from "./store";
+import { useStore, setState, getState, login, restart, shutdown, sleep, wake, lock, children, bugCheck, reboot, lsGet, focusWin, resumeFromHibernate, hibernate, cancelSecureAttention, secureAttention, logoff, openApp, openCP, workArea, type Win } from "./store";
+import { WindowThumb } from "./ui";
 import { Icon, appIcon } from "./icons";
 import { BootAnimation } from "./BootAnimation";
 import { COMPONENTS } from "./appmap";
@@ -400,11 +401,23 @@ export { lock };
 
 /* ------------------------------------------------------------- Alt+Tab */
 
-/** A thumbnail preview of a window's content for the Alt+Tab switcher. */
+/**
+ * A thumbnail preview of a window's content for the Alt+Tab switcher.
+ *
+ * The picture is a clone of the live window's DOM (see `WindowThumb`), not a
+ * second copy of the application. Mounting the app component here — which is
+ * what this used to do — meant every Alt+Tab started a fresh instance of every
+ * open program in the frame the switcher appeared: a new Media Player, a new
+ * Explorer, their effects, their timers. That is the Alt+Tab hitch, and it also
+ * made the thumbnails show freshly-opened apps rather than the state the
+ * windows were actually in.
+ */
 function WinThumb({ win, selected, onSelect, onPeekStart, onPeekEnd }: { win: Win; selected: boolean; onSelect: () => void; onPeekStart: () => void; onPeekEnd: () => void }) {
   const [peek, setPeek] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const Comp = COMPONENTS[win.app] as any;
+  const wa = workArea(getState());
+  const w = win.max ? wa.w : win.w;
+  const h = win.max ? wa.h : win.h;
 
   const startPeek = () => {
     if (timer.current) clearTimeout(timer.current);
@@ -429,7 +442,7 @@ function WinThumb({ win, selected, onSelect, onPeekStart, onPeekEnd }: { win: Wi
       <div className="alttab-thumb">
         <div className="alttab-thumb-frame">
           <div className="alttab-thumb-client">
-            {Comp ? <Comp win={win} /> : null}
+            <WindowThumb id={win.id} w={w} h={h} maxW={150} maxH={112} className="thumb-host alttab-shot" />
           </div>
         </div>
       </div>

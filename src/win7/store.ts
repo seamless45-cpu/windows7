@@ -170,6 +170,23 @@ export interface Win {
   changing?: boolean;
 }
 
+/** One window as it is written to the session snapshot (see `saveSession`). */
+export interface SavedWin {
+  app: string; title: string;
+  x: number; y: number; w: number; h: number;
+  min: boolean; max: boolean;
+  snap?: "l" | "r" | "v" | null;
+  props?: unknown;
+  z: number;
+}
+/** The last desktop session, kept in localStorage so a reload does not lose it. */
+export interface SavedSession {
+  user: string;
+  at: number;
+  windows: SavedWin[];
+  focus: string | null;
+}
+
 export interface Notif { id: number; title: string; text: string; icon: string; time: number }
 /** taskbar toolbars, in the order they are added */
 export type TaskbarBar = "address" | "links" | "desktop" | "quicklaunch";
@@ -633,14 +650,21 @@ function init(): State {
   snd.muted = settings.muted;
   snd.scheme = settings.soundScheme;
   snd.keyClick = settings.keyClick;
-  return {
+  /* Pick up the session that was open when this page was last closed. The boot
+     sequence is deliberately skipped: a reload is not a reboot, and replaying
+     the logo + kernel log + logon on every visit means the desktop is gone every
+     time the tab is refreshed (or the service worker updates). A real boot —
+     first run, Restart, Shut down, a crash — still goes through `power: "boot"`. */
+  const saved = lsGet<unknown>("win7.session", null) as SavedSession | null;
+  const back = saved && Array.isArray(saved.windows) ? restoreSession(saved) : null;
+  const base: State = {
     settings,
     fs,
     iconPos: sanitizeIconPos(lsGet<unknown>("win7.icons", {})),
-    windows: [],
-    focus: null,
+    windows: back?.windows ?? [],
+    focus: back?.focus ?? null,
     clipboard: null,
-    power: "boot",
+    power: back ? "desktop" : "boot",
     crash: null,
     brokenDriver: null,
     safeMode: false,
@@ -671,6 +695,50 @@ function init(): State {
     logonStage: "none",
     secureFrom: null,
   };
+  if (back) base.everLoggedIn = true;
+  return base;
+}
+
+/**
+ * Rebuild `Win` records from a saved session.
+ *
+ * Windows that belong to an app that no longer exists are dropped rather than
+ * restored as a blank frame, and geometry is clamped to the current viewport so
+ * a session saved on a big screen does not come back off the edge of a small
+ * one. Positions are restored exactly when they still fit, which is what the
+ * user expects from a refresh.
+ */
+function restoreSession(s: SavedSession): { windows: Win[]; focus: string | null } | null {
+  if (!s.user) return null;
+  const maxW = typeof window === "undefined" ? 1280 : window.innerWidth;
+  const maxH = typeof window === "undefined" ? 720 : window.innerHeight;
+  const wins: Win[] = [];
+  for (const w of s.windows.slice(0, 24)) {
+    if (!w || !APPS[w.app]) continue;
+    const reg = APPS[w.app];
+    const width = Math.max(240, Math.min(w.w || reg.w || 640, maxW));
+    const height = Math.max(160, Math.min(w.h || reg.h || 480, maxH));
+    const x = Math.max(-width + 80, Math.min(w.x || 0, maxW - 80));
+    const y = Math.max(0, Math.min(w.y || 0, maxH - 40));
+    wins.push({
+      id: w.app + "-restored-" + wins.length,
+      app: w.app,
+      title: w.title || reg.title,
+      x, y, w: width, h: height,
+      min: !!w.min,
+      max: !!w.max,
+      z: typeof w.z === "number" ? w.z : 10 + wins.length,
+      props: w.props && typeof w.props === "object" ? w.props : {},
+      snap: w.snap ?? null,
+      prev: null,
+    });
+  }
+  if (!wins.length) return null;
+  /* the focused window keeps focus; if it is gone (or was minimised), the one
+     that was in front does */
+  const want = wins.find((w) => w.id === s.focus && !w.min);
+  const top = [...wins].filter((w) => !w.min).sort((a, b) => a.z - b.z).pop();
+  return { windows: wins, focus: (want ?? top ?? wins[wins.length - 1]).id };
 }
 
 export let state: State = init();
@@ -741,6 +809,48 @@ export function setSettings(patch: Partial<Settings>) {
      that is already self-limiting. */
   void themed;
   setState({ settings });
+}
+
+/* ------------------------------------------------------- session snapshot */
+const SESSION_KEY = "win7.session";
+
+/**
+ * Write the current desktop to localStorage.
+ *
+ * Called from a single subscription in `Shell` whenever the window list
+ * changes, plus on `pagehide` so a tab that is closed or refreshed still comes
+ * back the way it was. It is deliberately *not* a store side effect: it must not
+ * run on every keystroke in a Notepad window, only when the set of windows or
+ * their geometry changes.
+ *
+ * Apps are responsible for a window's `props`; `title` is captured so a
+ * restored Explorer shows the folder it was showing.
+ */
+export function saveSession() {
+  if (state.power !== "desktop") return;
+  const windows: SavedWin[] = state.windows.map((w) => ({
+    app: w.app, title: w.title,
+    x: w.x, y: w.y, w: w.w, h: w.h,
+    min: w.min, max: w.max,
+    snap: w.snap ?? null,
+    props: w.props ?? undefined,
+    z: w.z,
+  }));
+  lsSet(SESSION_KEY, {
+    user: state.settings.currentUser,
+    at: Date.now(),
+    windows,
+    focus: state.focus,
+  } satisfies SavedSession);
+}
+
+/** Forget the saved session: the next load must boot, not resume. */
+export function clearSession() {
+  try {
+    localStorage.removeItem(SESSION_KEY);
+  } catch {
+    /* storage blocked */
+  }
 }
 
 export function resetAll() {
@@ -1883,6 +1993,8 @@ export function bugCheck(stop: string, driver?: string) {
      an effect after the component mounts) is what makes the stutter the sound
      the machine was making when it died, not the sound it makes after dying. */
   startBlueScreenStutter();
+  /* a bug check ends the session; a reload after one must boot, not resume */
+  clearSession();
   /* Nothing that reaches the stop screen may be undefined: a caller can hand
      over any code string, and an old save can carry an empty one. Normalise
      first, so the screen always has a code, a title and four parameters. */
@@ -1997,12 +2109,14 @@ export function shutdown() {
   // Windows fades the session out, shows "Shutting down" and only then paints
   // black; the shutdown sound is a session sound, not the logoff one.
   playSys("shutdown");
+  clearSession();
   fadeThrough(() => setState({ power: "shuttingdown" }), 260);
   setTimeout(() => fadeThrough(() => setState({ power: "off", windows: [], focus: null }), 240), 2400);
 }
 export function restart() {
   logEvent("Information", "User32", 1074, `The process explorer.exe has initiated the restart of computer on behalf of user ${state.settings.currentUser}.`);
   playSys("shutdown");
+  clearSession();
   fadeThrough(() => setState({ power: "restarting" }), 260);
   setTimeout(() => fadeThrough(() => setState({ power: "boot", windows: [], focus: null }), 240), 2400);
 }
@@ -2050,6 +2164,7 @@ export function logoff() {
   // Windows Logoff is the short two-note phrase played after you confirm;
   // it is not the shutdown sound and not the logon sound.
   playSys("logoff");
+  clearSession();
   fadeThrough(() => setState({ power: "logoff", windows: [], focus: null, desktopShown: false }), 240);
   setTimeout(() => fadeThrough(() => setState({ power: "login" }), 240), 2200);
 }
@@ -2071,7 +2186,12 @@ export function login(name: string) {
   const firstSession = !state.everLoggedIn;
   if (firstSession) setState({ everLoggedIn: true });
   const wantsStartup = firstSession ? state.settings.playStartupSound : false;
-  setTimeout(() => playSys(wantsStartup ? "startup" : "logon"), 260);
+  /* The session sound starts *now*, on the click that signed in. It used to be
+     on a 260 ms timer "to let the fade finish", which is the exact delay the
+     user hears: the Welcome screen is already on black by 200 ms and the sound
+     is not tied to the fade in any case — Windows starts the logon phrase as the
+     secure desktop swaps. A one-shot does not care what is painted over it. */
+  playSys(wantsStartup ? "startup" : "logon");
   setTimeout(() => {
     fadeThrough(() => setState({ power: "desktop" }), 200);
     if (!lsGet("win7.welcomed", false)) {

@@ -6,7 +6,7 @@ import {
 } from "./store";
 import { APPS } from "./registry";
 import { Icon, appIcon, nodeIcon } from "./icons";
-import { useNow, fmtTime, fmtShortDate, fmtLongDate, nowTz, Slider } from "./ui";
+import { useNow, fmtTime, fmtShortDate, fmtLongDate, nowTz, Slider, WindowThumb } from "./ui";
 import { playSys } from "./sound";
 import { useBattery, effectiveBattery } from "./battery";
 
@@ -27,37 +27,11 @@ export function StartOrb({ size = 54 }: { size?: number }) {
 }
 
 function Thumb({ win }: { win: Win }) {
-  const ref = useRef<HTMLDivElement>(null);
   const wa = workArea(getState());
   const w = win.max ? wa.w : win.w;
   const h = win.max ? wa.h : win.h;
-  const k = Math.min(190 / w, 112 / h);
-  useEffect(() => {
-    const src = document.querySelector(`[data-win="${win.id}"]`) as HTMLElement | null;
-    const host = ref.current;
-    if (!src || !host) return;
-    const clone = src.cloneNode(true) as HTMLElement;
-    const sc = src.querySelectorAll("canvas");
-    const cc = clone.querySelectorAll("canvas");
-    sc.forEach((c, i) => {
-      const t = cc[i] as HTMLCanvasElement | undefined;
-      if (!t) return;
-      t.width = c.width;
-      t.height = c.height;
-      try { t.getContext("2d")?.drawImage(c, 0, 0); } catch {}
-    });
-    const st = src.querySelectorAll("textarea");
-    clone.querySelectorAll("textarea").forEach((t, i) => { t.textContent = (st[i] as HTMLTextAreaElement)?.value || ""; });
-    clone.querySelectorAll("iframe,video,audio,[contenteditable]").forEach((e) => { if (e.tagName === "DIV" || e.tagName === "SPAN") e.removeAttribute("contenteditable"); else e.remove(); });
-    clone.querySelectorAll("input").forEach((i) => i.removeAttribute("name"));
-    clone.classList.remove("min", "closing", "peek-hide", "peek-show", "inactive");
-    clone.classList.add("active", "thumb-clone");
-    clone.removeAttribute("data-win");
-    Object.assign(clone.style, { left: "0px", top: "0px", width: w + "px", height: h + "px", transform: `scale(${k})`, transformOrigin: "0 0", opacity: "1", visibility: "visible", pointerEvents: "none", zIndex: "0", position: "absolute", animation: "none" });
-    host.innerHTML = "";
-    host.appendChild(clone);
-  }, [win.id, win.x, win.w, win.h, win.max, win.min, k, w, h]);
-  return <div ref={ref} className="thumb-host" style={{ width: Math.round(w * k), height: Math.round(h * k) }} />;
+  /* the picture itself is shared with the Alt+Tab switcher — see WindowThumb */
+  return <WindowThumb id={win.id} w={w} h={h} />;
 }
 
 interface Group { key: string; app: string; wins: Win[]; pinned: boolean }

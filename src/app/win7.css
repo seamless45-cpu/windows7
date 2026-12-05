@@ -150,7 +150,7 @@
  * The animation rules below drop even that while a window is moving, so no
  * frame ever pays for a re-blur.
  */
-.glass .win, .glass .taskbar, .glass .start-menu, .glass .thumbs, .glass .gadget, .alttab-box {
+.glass .win, .glass .taskbar, .glass .start-menu, .glass .thumbs, .glass .gadget {
   --aero-blur: blur(4px);
   -webkit-backdrop-filter: var(--aero-blur);
   backdrop-filter: var(--aero-blur);
@@ -169,7 +169,7 @@
 }
 /* A user who has asked the OS for less transparency gets flat panels. */
 @media (prefers-reduced-transparency: reduce) {
-  .glass .win, .glass .taskbar, .glass .start-menu, .glass .thumbs, .glass .gadget, .alttab-box {
+  .glass .win, .glass .taskbar, .glass .start-menu, .glass .thumbs, .glass .gadget {
     backdrop-filter: none; -webkit-backdrop-filter: none;
     background-color: rgba(32, 58, 98, .92);
   }
@@ -468,6 +468,20 @@
 .thumb-x:hover { background: linear-gradient(#f5b2a2, #e04a2a); }
 .thumb-body { height: 118px; display: flex; align-items: center; justify-content: center; background: rgba(255,255,255,.35); border: 1px solid rgba(0,0,0,.4); box-shadow: 0 0 0 1px rgba(255,255,255,.4); overflow: hidden; }
 .thumb-host { position: relative; overflow: hidden; background: #fff; }
+/* A thumbnail is a *picture*, so the copy must not carry the live window's
+   effects: Aero glass (a `backdrop-filter` samples the whole page behind the
+   clone) and the six-layer frame shadow would each cost a full-size raster, per
+   thumbnail, on the frame the preview opens. The clone keeps its own painted
+   chrome — the caption, the toolbar, the client — but nothing that samples or
+   blurs behind it. */
+.thumb-clone, .thumb-clone * {
+  backdrop-filter: none !important; -webkit-backdrop-filter: none !important;
+  filter: none !important;
+  box-shadow: none !important;
+  animation: none !important;
+  transition: none !important;
+}
+.thumb-clone { text-shadow: none; }
 
 /* flyouts */
 /* tray flyouts, jump lists and thumbnail strips belong to the taskbar, so they
@@ -1191,18 +1205,41 @@ textarea.w7input { height: auto; padding: 3px; }
 
 /* Aero Peek on Alt+Tab: the switcher fades in over a darkening desktop and
    its tiles slide up from the taskbar. */
-.alttab { animation: altab-dim .2s ease-out forwards; }
-@keyframes altab-dim { to { background: rgba(0,0,0,.35); } }
-.alttab.peek-active { background: rgba(0,0,0,.15) !important; animation: none; }
+/* The dim is its own layer, animated on `opacity`.
+   It used to animate `background-color` on the full-screen switcher, which is a
+   *paint* of the whole viewport on every frame of the fade — measurable on a
+   throttled CPU and the reason Alt+Tab felt heavier than any other menu in the
+   shell. Opacity is handled by the compositor, so the fade is now free. */
+.alttab { background: rgba(0,0,0,.35); }
+.alttab::before {
+  content: ""; position: absolute; inset: 0;
+  background: rgba(0,0,0,.35); opacity: 0;
+  animation: altab-dim .2s ease-out forwards;
+  pointer-events: none;
+}
+@keyframes altab-dim { to { opacity: 1; } }
+/* While the panel is sliding up, the page behind it is not what the eye is on;
+   dropping the glass for those 200 ms avoids a re-blur of the whole backdrop on
+   every frame. This has to be a class rather than a `backdrop-filter` keyframe:
+   a filter listed inside a keyframe is applied *with* the element's own rule and
+   the `!important` there does not win. */
 .alttab-box { animation: altab-in .2s ease-out both; }
+.alttab::before, .alttab-box { will-change: opacity, transform; }
+.alttab.peek-active { background: rgba(0,0,0,.15) !important; animation: none; }
 /* The Alt+Tab switcher is a straight cross-fade over the dimmed desktop. */
 @keyframes altab-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
 .alttab-item.peek { border-color: #000; opacity: .55; }
 .alttab-item.peek .alttab-thumb { filter: grayscale(.6) brightness(.7); }
 /* Thumbnail previews of each window */
-.alttab-thumb { width: 150px; height: 112px; border-radius: 4px; border: 1px solid rgba(0,0,0,.3); overflow: hidden; background: #000; position: relative; }
-.alttab-thumb-frame { width: 100%; height: 100%; border-radius: 3px; border: 2px solid rgba(255,255,255,.55); box-sizing: border-box; }
-.alttab-thumb-client { width: 100%; height: 100%; border-radius: 2px; overflow: hidden; transform: scale(.85); transform-origin: top left; }
+.alttab-thumb { width: 150px; height: 112px; border-radius: 4px; border: 1px solid rgba(0,0,0,.3); overflow: hidden; background: rgba(24,36,54,.55); position: relative; display: flex; align-items: center; justify-content: center; }
+.alttab-thumb-frame { width: 100%; height: 100%; border-radius: 3px; border: 2px solid rgba(255,255,255,.55); box-sizing: border-box; display: flex; align-items: center; justify-content: center; }
+/* The clone inside is already scaled to fit, so this box must NOT scale again —
+   it used to (.85), which cropped the picture and left a black margin, and it
+   also put a second transform on every thumbnail's subtree for the length of the
+   animation. `contain: paint` keeps a clone full of app chrome from being able to
+   paint outside its own tile. */
+.alttab-thumb-client { display: flex; align-items: center; justify-content: center; border-radius: 2px; overflow: hidden; contain: paint; }
+.alttab-shot { background: #fff; }
 /* Selected item thumbnail gets a brighter frame */
 .alttab-item.sel .alttab-thumb-frame { border-color: #3b83d3; box-shadow: 0 0 10px rgba(59,131,211,.8); }
 
@@ -1217,7 +1254,13 @@ textarea.w7input { height: auto; padding: 3px; }
 
 /* Dragging to the top/side of the screen shows the translucent snap overlay,
    which fades in rather than popping. */
-.snap-prev { opacity: 0; transition: opacity .2s ease-out, left .2s cubic-bezier(.2,.7,.3,1), top .2s cubic-bezier(.2,.7,.3,1), width .2s cubic-bezier(.2,.7,.3,1), height .2s cubic-bezier(.2,.7,.3,1); }
+/* The overlay's geometry is written straight to `left/top/width/height` as the
+   pointer snaps between halves and the top edge. Transitioning those four ran a
+   layout, a paint and a compositor commit for every frame of the drag — and
+   because the values are written *before* the transition starts, the panel also
+   lagged a frame behind the pointer. Only `opacity` is animated now; the rect
+   moves with the pointer, which is what the overlay is for. */
+.snap-prev { opacity: 0; transition: opacity .2s ease-out; will-change: opacity; }
 
 /* "Aero Shake": jiggling a window shakes the others out of the way. */
 .win.shake { animation: wshake .34s cubic-bezier(.36,.07,.19,.97) both; }

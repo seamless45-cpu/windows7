@@ -397,6 +397,18 @@ function blobUrl(url: string): string | null {
   return null;
 }
 
+/**
+ * Has this element's clip actually been read into the element yet?
+ *
+ * `play()` resolves once playback *starts*, which for a `src` the element has
+ * never loaded means after a fetch + decode — audible latency on the first sound
+ * of a session. Attaching a blob URL and calling `load()` on creation means the
+ * element is already `HAVE_ENOUGH_DATA` by the time a system event fires.
+ */
+function isReady(el: HTMLAudioElement) {
+  return el.readyState >= 3;
+}
+
 /** An element for this URL that is not currently sounding. */
 function voice(url: string): HTMLAudioElement | null {
   const list = pool.get(url) ?? [];
@@ -424,8 +436,13 @@ function level(opts: { vol?: number }, scheme: string) {
 /** Point a voice at a clip's in-memory URL (only if it is not already there). */
 function attach(el: HTMLAudioElement, url: string) {
   if (el.getAttribute("data-w7src") === url) return;
-  el.src = blobs.get(url) || blobUrl(url) || url;
+  const src = blobs.get(url) || blobUrl(url) || url;
+  el.src = src;
   el.setAttribute("data-w7src", url);
+  /* Decode now, not on the click: `load()` starts filling the element from the
+     blob, so the first play of a clip does not pay for the read. */
+  el.preload = "auto";
+  if (!isReady(el)) el.load();
 }
 
 function start(el: HTMLAudioElement, url: string, opts: { vol?: number; rate?: number; loop?: boolean }, scheme: string): HTMLAudioElement {
@@ -473,6 +490,33 @@ export function preload(kinds?: SysSound[]) {
   }
   /* the bug check can interrupt any of them, so its stuck buffer is warmed too */
   warmCrashBuffer();
+  /* ...and the elements are primed as well as the bytes: a voice created later
+     would otherwise pay for its first read on the click that needs it. */
+  primeVoices();
+}
+
+/**
+ * Create (and start decoding) one element per warmed clip.
+ *
+ * The bytes being in memory is only half of the story: an element that has never
+ * been pointed at them still has to decode before it can sound, and on the
+ * session's first click that decode is the latency the user hears. Priming a
+ * voice per clip — attached to its blob URL and `load()`ed — means the clip is
+ * `HAVE_ENOUGH_DATA` before any event asks for it, and `play()` starts on the
+ * same tick. Elements are created for the clips the *current* scheme uses, and
+ * `clearCache()` tears them down with everything else.
+ */
+function primeVoices() {
+  for (const k of SOUND_EVENTS.map((e) => e.key) as SysSound[]) {
+    if (soundFor(snd.scheme, k) === null) continue;
+    const url = urlFor(snd.scheme, k);
+    const list = pool.get(url);
+    if (list && list.length) continue;
+    const el = new MediaAudio("" as unknown as string);
+    el.preload = "auto";
+    attach(el, url);
+    pool.set(url, [el]);
+  }
 }
 
 /** Forget every warmed clip and voice (used when the scheme changes). */
