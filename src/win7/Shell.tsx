@@ -4,6 +4,7 @@ import {
   useStore, getState, setState, view, closeAllMenus, toggleStart, showDesktop, openApp, openPath, lock, closeWin, focusWin, maxWin, snapWin, vmaxWin, minWin, hideMenu, secureAttention, openCP, setSettings, setWin, workArea, notify,
   flipStart, flipCommit, flipCancel, jumpTouch, closeJumpList, openJumpList, toggleFlyout, hibernate,
   minimizeAll, restoreMinimized, activateTaskbarSlot, taskbarFocus,
+  saveSession,
 } from "./store";
 import { APPS } from "./registry";
 import { IconDefs } from "./icons";
@@ -64,6 +65,42 @@ function CursorStyles() {
 }
 
 /**
+ * Keeps the desktop recoverable across a reload.
+ *
+ * A refresh (or a service-worker update, or a browser restart) used to throw the
+ * whole session away and replay a cold boot: every window, the folder Explorer
+ * was showing, even which one was focused. The store writes a session snapshot
+ * on `pagehide` and whenever the set of windows changes — *not* on every store
+ * change, because a keystroke inside Notepad must not write to localStorage.
+ */
+function useSessionSnapshot() {
+  const windows = useStore((s) => s.windows);
+  const focus = useStore((s) => s.focus);
+  const power = useStore((s) => s.power);
+  /* one signature for "the window list, its geometry and the focus", so a tile
+     drag or a maximize is saved and a keystroke is not */
+  const sig = windows.map((w) => `${w.app}:${w.id}:${w.x},${w.y},${w.w},${w.h},${w.min ? 1 : 0}${w.max ? 1 : 0}${w.snap || ""}:${w.title}`).join("|") + "#" + focus;
+  const last = useRef("");
+  useEffect(() => {
+    if (power !== "desktop") return;
+    if (sig === last.current) return;
+    last.current = sig;
+    saveSession();
+  }, [sig, power]);
+  useEffect(() => {
+    const onHide = () => {
+      if (getState().power === "desktop") saveSession();
+    };
+    window.addEventListener("pagehide", onHide);
+    document.addEventListener("visibilitychange", onHide);
+    return () => {
+      window.removeEventListener("pagehide", onHide);
+      document.removeEventListener("visibilitychange", onHide);
+    };
+  }, []);
+}
+
+/**
  * PWA entry points. The manifest's shortcuts point at `?app=notepad` and
  * friends, so an installed copy can launch straight into a program the way a
  * pinned Windows 7 Jump List item does. Runs once, after the desktop appears.
@@ -91,6 +128,7 @@ function useDeepLink() {
 
 export default function Shell() {
   useDeepLink();
+  useSessionSnapshot();
   const settings = useStore((s) => s.settings);
   const power = useStore((s) => s.power);
   const mag = useStore((s) => s.mag);

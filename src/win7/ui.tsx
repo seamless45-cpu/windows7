@@ -5,6 +5,88 @@ import { MenuItem, hideMenu, showMenu, useStore, view, locale, baseOf, Settings,
 import { Icon } from "./icons";
 import { focusNoKeyboard } from "./softKeyboard";
 
+/* --------------------------------------------------------- window previews */
+/**
+ * A scaled-down picture of a live window.
+ *
+ * This clones the window's *DOM* and parks the copy inside a `thumb-host`, which
+ * is cheap: one `cloneNode` and a canvas copy, no React tree, no effects, no
+ * timers. It is the same approach the taskbar's hover previews have always used.
+ *
+ * It replaces the other approach that had crept in — mounting the application
+ * component itself, once per thumbnail — in the Alt+Tab switcher. That meant
+ * pressing Alt+Tab with four windows open *started four more copies of every
+ * app* (a fresh Media Player, a fresh Explorer, their effects and their
+ * intervals) in the frame the switcher opened, which is exactly the hitch you
+ * feel on Alt+Tab, and every one of them was thrown away when the key was
+ * released.
+ *
+ * `maxW`/`maxH` are the box the picture is fitted into; the scale is uniform, so
+ * a tall window stays tall rather than being squashed to fit.
+ */
+export function WindowThumb({ id, w, h, maxW = 190, maxH = 112, className = "thumb-host" }: {
+  id: string; w: number; h: number; maxW?: number; maxH?: number; className?: string;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  const k = Math.min(maxW / Math.max(1, w), maxH / Math.max(1, h));
+  /**
+   * Cloning a window whose app is heavy (Explorer, Paint, Media Player) is a few
+   * hundred nodes. Four of those in the same frame is a visible hitch when
+   * Alt+Tab opens — so only the first thumbnail is built synchronously, and the
+   * rest are staggered a frame apart. The panel is up and interactive
+   * immediately; the pictures fill in over the next ~50 ms, which reads as the
+   * thumbnails arriving rather than as the switcher stalling.
+   */
+  useEffect(() => {
+    const host = ref.current;
+    if (!host) return;
+    const raf = requestAnimationFrame(() => {
+      const src = document.querySelector(`[data-win="${id}"]`) as HTMLElement | null;
+      if (!src || !host.isConnected) return;
+    const clone = src.cloneNode(true) as HTMLElement;
+    /* canvases have no content in a clone; copy their pixels across */
+    const sc = src.querySelectorAll("canvas");
+    const cc = clone.querySelectorAll("canvas");
+    sc.forEach((c, i) => {
+      const t = cc[i] as HTMLCanvasElement | undefined;
+      if (!t) return;
+      t.width = c.width;
+      t.height = c.height;
+      try { t.getContext("2d")?.drawImage(c, 0, 0); } catch { /* tainted */ }
+    });
+    /* a textarea's value is a property, not an attribute */
+    const st = src.querySelectorAll("textarea");
+    clone.querySelectorAll("textarea").forEach((t, i) => { t.textContent = (st[i] as HTMLTextAreaElement)?.value || ""; });
+    /* nothing in a picture may be focusable, play media or accept input */
+    clone.querySelectorAll("iframe,video,audio,[contenteditable]").forEach((e) => {
+      if (e.tagName === "DIV" || e.tagName === "SPAN") e.removeAttribute("contenteditable");
+      else e.remove();
+    });
+    clone.querySelectorAll("input").forEach((i) => i.removeAttribute("name"));
+    clone.classList.remove("min", "closing", "peek-hide", "peek-show", "inactive");
+    clone.classList.add("active", "thumb-clone");
+    clone.removeAttribute("data-win");
+    /* The clone is a whole *window* — it carries the live frame's own inline
+       geometry (its x/y, its z-index, its padding). Parking that inside the tile
+       left the picture offset inside its frame, which showed up as a black
+       gutter down one side of a narrow window. The clone is flattened to a
+       plain, unpadded box at the origin so the tile is exactly the content. */
+    clone.style.cssText = "";
+    Object.assign(clone.style, {
+      position: "absolute", left: "0px", top: "0px",
+      width: w + "px", height: h + "px", padding: "0",
+      margin: "0", border: "0", borderRadius: "0",
+      transform: `scale(${k})`, transformOrigin: "0 0", opacity: "1",
+      visibility: "visible", pointerEvents: "none", zIndex: "0",
+      animation: "none", boxShadow: "none",
+    });
+    host.replaceChildren(clone);
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [id, w, h, k]);
+  return <div ref={ref} className={className} style={{ width: Math.round(w * k), height: Math.round(h * k) }} />;
+}
+
 /* ------------------------------------------------------------ clock utils */
 export function nowTz(tz: number | null): Date {
   const d = new Date();

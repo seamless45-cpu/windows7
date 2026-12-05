@@ -632,5 +632,62 @@ check(
   !/closeWin\(win\.id, true\);\n    setTimeout\(\(\) => runCommand/.test(await src("src/win7/dialogs.tsx"))
 );
 
+/* ------------------------------------------ reload, animation and latency */
+/* A reload is not a reboot: the desktop comes back instead of the boot screen. */
+check(
+  "a saved session is restored instead of replaying the boot screen",
+  /const saved = lsGet<unknown>\("win7\.session", null\)/.test(storeSrc) &&
+    /power: back \? "desktop" : "boot"/.test(storeSrc) &&
+    /function restoreSession/.test(storeSrc) &&
+    /windows: back\?\.windows \?\? \[\]/.test(storeSrc)
+);
+check(
+  "the session is written when the windows change and when the page hides",
+  /export function saveSession/.test(storeSrc) &&
+    /function useSessionSnapshot/.test(await src("src/win7/Shell.tsx")) &&
+    /addEventListener\("pagehide", onHide\)/.test(await src("src/win7/Shell.tsx")) &&
+    /if \(sig === last\.current\) return;/.test(await src("src/win7/Shell.tsx"))
+);
+check(
+  "a real shutdown, restart, logoff or bug check forgets the session",
+  /clearSession\(\);\n  fadeThrough\(\(\) => setState\(\{ power: "shuttingdown" \}\)/.test(storeSrc) &&
+    /clearSession\(\);\n  fadeThrough\(\(\) => setState\(\{ power: "restarting" \}\)/.test(storeSrc) &&
+    /clearSession\(\);\n  fadeThrough\(\(\) => setState\(\{ power: "logoff"/.test(storeSrc) &&
+    /startBlueScreenStutter\(\);\n  \/\* a bug check ends the session/.test(storeSrc)
+);
+check(
+  "the logon sound starts on the click, not on a timer",
+  /playSys\(wantsStartup \? "startup" : "logon"\);/.test(storeSrc) &&
+    !/setTimeout\(\(\) => playSys\(wantsStartup/.test(storeSrc)
+);
+/* Alt+Tab must not start a second copy of every program to draw a thumbnail. */
+check(
+  "Alt+Tab thumbnails are clones of the live window, not a second app instance",
+  /export function WindowThumb/.test(await src("src/win7/ui.tsx")) &&
+    /<WindowThumb id=\{win\.id\}/.test(await src("src/win7/system.tsx")) &&
+    !/<Comp win=\{win\} \/>/.test(await src("src/win7/system.tsx")) &&
+    /const clone = src\.cloneNode\(true\)/.test(await src("src/win7/ui.tsx")) &&
+    /\.thumb-clone, \.thumb-clone \* \{[\s\S]{0,200}backdrop-filter: none !important/.test(css)
+);
+/* The full-screen dim must not repaint the viewport every frame. */
+check(
+  "the Alt+Tab dim fades on opacity, not on background-color",
+  /@keyframes altab-dim \{ to \{ opacity: 1; \} \}/.test(css) &&
+    !/@keyframes altab-dim \{ to \{ background/.test(css)
+);
+/* And the snap overlay must not transition its own box. */
+check(
+  "the snap overlay moves with the pointer instead of transitioning its box",
+  /\.snap-prev \{ opacity: 0; transition: opacity \.2s ease-out/.test(css) &&
+    !/transition: opacity \.2s ease-out, left/.test(css)
+);
+/* Clips are decoded into their elements before an event needs them. */
+check(
+  "warmed clips are primed into their elements, so play() starts on the tick",
+  /function primeVoices/.test(await src("src/win7/sound.ts")) &&
+    /if \(!isReady\(el\)\) el\.load\(\);/.test(await src("src/win7/sound.ts")) &&
+    /warmCrashBuffer\(\);\n  \/\* \.\.\.and the elements are primed/.test(await src("src/win7/sound.ts"))
+);
+
 console.log(failures ? `\n${failures} check(s) failed` : "\nall checks passed");
 process.exit(failures ? 1 : 0);
