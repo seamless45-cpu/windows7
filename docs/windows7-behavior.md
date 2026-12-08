@@ -213,12 +213,40 @@ pressed inverts the gradient into the blue glass state; the checked glyph is a *
 The rules are scoped to `.w7 input[type=checkbox|radio]`, so every app got them at once.
 
 The slider is the Aero trackbar: a 4 px trough with a `#8a8f94` rim and a
-`#a9a9a9 → #f2f2f2 → #fbfbfb` fill, and a **21 × 21** rounded-square thumb with a
-`#fdfdfd → #d2d2d2` gradient, a 1 px `#7d7d7d` rim and a bright inner bevel. Hover and
-drag turn it Aero blue (`#3c7fb1` rim, `rgba(120,200,255,.9)` glow). The volume flyout's
-vertical trough uses the same art rotated (`writing-mode: vertical-lr; direction: rtl`).
-`Slider` now also takes `step`, `vertical` and a value tooltip, which is how Windows shows
-the current value while dragging.
+`#a9a9a9 → #f2f2f2 → #fbfbfb` fill, and an **11 × 21** rounded-rectangle thumb (narrow, not
+square, as the real trackbar is) with a `#fdfdfd → #d2d2d2` gradient, a 1 px `#7d7d7d`
+rim, a white bevel on the leading edge and three grip lines. Hover and drag turn it Aero
+blue (`#3c7fb1` rim, `rgba(120,200,255,.9)` glow). The volume flyout's vertical trough uses
+the same art a quarter turn round (`writing-mode: vertical-lr; direction: rtl`); because it
+is rotated, its gradient runs down the *short* axis so the seam of the bevel stays on the
+trough's centre line instead of cutting the thumb into two blocks.
+
+`Slider` also takes `step`, `vertical` and a value tooltip, which is how Windows shows the
+current value while dragging. Windows never shows the number inline beside the trough, and
+neither does this.
+
+## Icon artwork
+
+Every `icon:` name in the registry draws a real bitmap from `public/icons`, not a drawn
+glyph. `Icon` serves `icons/<name>.png` for the names in `ART` (`src/win7/icons.tsx`) and
+falls back to the vector glyphs in `IconDefs` for anything else; the list is the whole
+contract, so a name that has a PNG but is missing from `ART` silently draws a flat glyph
+instead of the artwork. That is exactly what happened to the six Games tiles — Chess Titans,
+FreeCell, Mahjong Titans, Purble Place, Solitaire/Spider/Hearts and the *More Games* folder
+had shipped their Windows 7 PNGs for months and were never listed.
+
+`tests/registry.test.mjs` now checks both directions: every `icon:` in the registry is in
+`ART`, and every name in `ART` has a PNG (a name without a file is worse than the glyph — the
+tile renders empty). 106 bitmaps are in `public/icons`; the artwork is Windows 7's own,
+taken from the `Icons/Windows7/<category>/*.png` tree of the community
+[`Aperson2131/Windows7`](https://github.com/Aperson2131/Windows7) theme pack at its native
+128 px and box-filtered to the 96 px the shell uses.
+
+Four tiles have no source in any Windows 7 theme pack, so they are drawn as bitmaps here
+instead of left as glyphs: **Google Chrome** (the mark is Google's, not Windows'), **Lightning
+Tap Tap** (this repo's own app), **System Restore** (a clock with the return arrow around it,
+in the shell's green) and the **Blue Screen of Death simulator** (a monitor showing the
+`#0000AA` bug check). No two tiles in the set share a bitmap.
 
 ## Full Win 7 animation timings
 
@@ -356,6 +384,25 @@ exactly as Windows does. Every scheme folder ships MP3s, so the URL builder is a
 The Sounds drop-down (`SOUND_CLIPS`) also gained the four extra files Vista's Media folder
 carries — `ir_begin`, `ir_end`, `ir_inter` and the long shutdown sting — because Windows lists
 every `.wav` in the folder.
+
+### The startup sound Windows 7 cut
+
+Windows 7's `\Windows\Media` folder still contains a four-second **`Windows Startup.wav`**
+that no program event is assigned to: the event called *Windows Startup* plays the logon
+chime instead, and the loose WAV is a leftover of the Longhorn-era startup jingle Microsoft
+replaced. So the longest startup sound Windows 7 shipped is one the release never plays.
+
+It is now offered in Control Panel → Sound as `Windows Startup.wav (unused jingle)`, so it
+can be assigned to *Windows Startup* (or any other event) the way the dialog's **Browse…**
+button would. It lives in `public/sounds/default/extras/` rather than in a scheme folder,
+because no scheme ever played it and copying it into all fourteen would be a lie about what
+each set contains. `scripts/build-sounds.py` deliberately skips this file when it builds the
+scheme folders for the same reason; the extras clip is transcoded from the same master WAV
+with the same trim, peak-normalise and fade stage, so it sits at the same loudness as the
+rest of the set.
+
+`tests/sounds.test.mjs` asserts the clip exists, is offered in the catalogue, is more than
+twice the size of the logon chime it replaces, and is addressed from `extras/`.
 
 Control Panel → Sound gained a **Sound Schemes** tab: a card per scheme grouped by Windows
 version, a one-line description, the current scheme highlighted, and *Play startup* /

@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import type { ReactNode } from "react";
 import "./globals.css";
+import { firstPaintScript, PAINT_STYLE } from "@/win7/paint";
 
 const BASE = process.env.NEXT_PUBLIC_BASE_PATH || "";
 
@@ -56,6 +57,12 @@ export default function RootLayout({ children }: { children: ReactNode }) {
         <meta httpEquiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
         <meta httpEquiv="Pragma" content="no-cache" />
         <meta httpEquiv="Expires" content="0" />
+        {/* Paint the resumed desktop before the first frame. A reload resumes the
+            saved session (see store.ts), so the prerendered boot screen must not
+            be what the user sees during the bundle load — that flash is what
+            made a refresh look like the machine had rebooted. */}
+        <style dangerouslySetInnerHTML={{ __html: PAINT_STYLE }} />
+        <script dangerouslySetInnerHTML={{ __html: firstPaintScript(BASE) }} />
       </head>
       <body>{children}</body>
     </html>

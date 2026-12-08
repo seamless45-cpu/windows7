@@ -238,12 +238,12 @@
 /* close: DWM fades to 0 in 155 ms and shrinks only to 92% — the window does not
    fly away, it dissolves in place */
 .win.closing .w-title, .win.closing .w-btns { animation: none; }
-.w-title { position: relative; z-index: 1; height: 30px; flex: none; display: flex; align-items: center; gap: 5px; padding: 0 140px 0 2px; touch-action: none; cursor: default; overflow: hidden; }
+.w-title { position: relative; z-index: 5; height: 30px; flex: none; display: flex; align-items: center; gap: 5px; padding: 0 140px 0 2px; touch-action: none; cursor: default; overflow: hidden; }
 .win.fixed .w-title { padding-right: 56px; }
 .win.max .w-title { padding-left: 8px; }
 .w-title-text { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #16222f; text-shadow: 0 0 2px #fff, 0 0 4px #fff, 0 0 7px #fff, 0 0 10px #fff, 0 0 14px #fff; font-size: 12px; }
 .win.inactive .w-title-text { color: #3a3f48; text-shadow: 0 0 3px #fff, 0 0 6px #fff, 0 0 9px #fff; }
-.w-btns { position: absolute; top: 1px; right: 6px; z-index: 5; display: flex; }
+.w-btns { position: absolute; top: 1px; right: 6px; z-index: 7; display: flex; }
 .win.max .w-btns { right: 4px; }
 .cb { height: 19px; padding: 0; margin: 0; display: flex; align-items: center; justify-content: center; border: 1px solid rgba(35,45,65,.8); border-top-color: rgba(35,45,65,.35); cursor: default; background: linear-gradient(#e8f0f9 0, #c0cfe5 46%, #a0b6d6 50%, #c4d8f0 100%); box-shadow: inset 0 0 0 1px rgba(255,255,255,.55); color: #000; }
 .cb svg { pointer-events: none; }
@@ -270,7 +270,13 @@
 .win.frameless { padding: 0; background: transparent !important; box-shadow: 0 4px 14px rgba(0,0,0,.4); backdrop-filter: none !important; border-radius: 0; }
 .win.frameless::before { display: none; }
 .win.frameless .w-client { border: none; box-shadow: none; background: transparent; }
-.rz { position: absolute; z-index: 6; touch-action: none; }
+/* Resize handles sit above the frame and the client (z 6) but *below* the
+   caption buttons (z 7). The north-east handle reaches 4 px past the frame on
+   both axes, which put it on top of the close button's top-right corner and
+   swallowed that part of the click — the one corner of a window everybody aims
+   for. The caption is part of the frame, not part of the resize area: Windows 7
+   lets the button win on the pixels where both would apply. */
+.rz { position: absolute; z-index: 4; touch-action: none; }
 .rz-n { top: -3px; left: 10px; right: 10px; height: 7px; cursor: ns-resize; } .rz-s { bottom: -3px; left: 10px; right: 10px; height: 7px; cursor: ns-resize; }
 .rz-e { right: -3px; top: 10px; bottom: 10px; width: 7px; cursor: ew-resize; } .rz-w { left: -3px; top: 10px; bottom: 10px; width: 7px; cursor: ew-resize; }
 .rz-ne { right: -4px; top: -4px; width: 12px; height: 12px; cursor: nesw-resize; } .rz-nw { left: -4px; top: -4px; width: 12px; height: 12px; cursor: nwse-resize; }
@@ -918,13 +924,27 @@ textarea.w7input { height: auto; padding: 3px; }
   width: 4px; height: 100%;
   background: linear-gradient(90deg, #c9c9c9 0%, #f4f4f4 40%, #ededed 60%, #fbfbfb 100%);
 }
+/* The thumb is the *same* bitmap turned a quarter turn, so its long axis is now
+   horizontal. The gradient therefore has to run down the short axis (top-to-
+   bottom), not left-to-right: a 90 deg gradient left the seam of the bevel
+   running vertically through the middle of a horizontal thumb, which read as a
+   two-tone block rather than a bevel. The grip lines rotate with it. */
 .w7 input[type="range"].vert::-webkit-slider-thumb {
   width: 21px; height: 11px; margin-top: 0; margin-left: -9px;
   background:
     repeating-linear-gradient(180deg, transparent 0 2px, rgba(0,0,0,.04) 2px 3px, transparent 3px 4px),
-    linear-gradient(90deg, #fdfdfd 0%, #f5f5f5 44%, #e4e4e4 45%, #d2d2d2 100%);
+    linear-gradient(#fdfdfd 0%, #f5f5f5 44%, #e4e4e4 45%, #d2d2d2 100%);
 }
-.w7 input[type="range"].vert:hover::-webkit-slider-thumb { background: linear-gradient(90deg, #fbfeff 0%, #ecf8ff 44%, #cfeafa 45%, #a9dcf7 100%); }
+.w7 input[type="range"].vert:hover::-webkit-slider-thumb {
+  background:
+    repeating-linear-gradient(180deg, transparent 0 2px, rgba(255,255,255,.5) 2px 3px, transparent 3px 4px),
+    linear-gradient(#fbfeff 0%, #ecf8ff 44%, #cfeafa 45%, #a9dcf7 100%);
+}
+.w7 input[type="range"].vert:active::-webkit-slider-thumb {
+  background:
+    repeating-linear-gradient(180deg, transparent 0 2px, rgba(255,255,255,.42) 2px 3px, transparent 3px 4px),
+    linear-gradient(#e6f5fe 0%, #c3e6f8 44%, #8ec7ea 45%, #6fb4da 100%);
+}
 .w7 input[type="range"].vert::-moz-range-thumb { width: 19px; height: 9px; }
 
 /* the drag tooltip: the value Windows shows above the thumb while dragging */
@@ -1468,8 +1488,11 @@ textarea.w7input { height: auto; padding: 3px; }
 .win.max .w-btns { border-radius: 0; }
 .win.max .w-title { height: 28px; }
 
-/* resize handles: a wider, quieter hit area, as DWM uses */
-.rz { z-index: 7; }
+/* resize handles: a wider, quieter hit area, as DWM uses. They must sit
+   *below* the caption (z 5) so the caption's close button keeps its top-right
+   pixel: `.rz-ne` is parked on that exact corner (see the `.rz` block above),
+   and DWM gives the caption priority over the frame there too. */
+.rz { z-index: 4; }
 
 /* High Contrast must never show glass gradients */
 .theme-hc .win::before, .theme-hc .win::after { display: none; }

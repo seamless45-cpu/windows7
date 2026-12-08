@@ -604,6 +604,34 @@ const ICON_BASE = process.env.NEXT_PUBLIC_BASE_PATH || "";
 
 /** Every icon name that has real Windows 7 artwork in public/icons. */
 export const ART: ReadonlySet<string> = new Set([
+  /* Shell and Control Panel artwork added with the second icon pass. Every one
+     of these is Windows 7's own bitmap, so they are listed here instead of
+     falling back to the drawn glyphs: the Calculator, Display, Power, Windows
+     Update, Backup, Services, Resource Monitor, Window Color, Support, Local
+     Users and Groups, Calendar, Task Scheduler, System Configuration, Disk
+     Management, Device Manager, Credential Manager, Narrator, Windows
+     PowerShell, On-Screen Keyboard, Math Input Panel, Reliability Monitor,
+     HomeGroup, Sticky Notes and the globe the Web Frame program uses. */
+  "appearance", "backup", "calc", "calendar", "cmg", "devmgr", "diskmgmt", "display", "globe", "history",
+  "homegroup", "key", "keyboard", "lusrmgr", "mip", "msconfig", "narrator", "osk", "power", "powershell",
+  "resmon", "services", "sticky2", "support", "tasksched", "update",
+  /* the Games folder: Chess Titans, FreeCell, Mahjong Titans, Purble Place and
+     the "More Games" tile were still drawn glyphs although the shell shipped
+     their artwork all along — only the file names were missing from this list */
+  "chess", "flag", "freecell", "mahjong", "moregames", "purble",
+  /* The four that had no source anywhere. Chrome's mark is Google's and
+     Lightning Tap Tap is this repo's own app, so neither appears in a Windows 7
+     theme pack; the bug check has no icon of its own (it is text on a blue
+     field) and System Restore's rstrui.exe art is not in any pack either. All
+     four are drawn as bitmaps here rather than left as flat glyphs, matching the
+     depth of the imported artwork around them. */
+  "bsod", "chrome", "lightning", "sysrestore",
+  /* The last two duplicates. Math Input Panel and the calculator no longer share
+     a bitmap, and neither does the On-Screen Keyboard and the Keyboard control
+     panel (the on-screen one is a keyboard overlay, the Control Panel one a
+     keyboard settings sheet). Color Management keeps Windows' color-wheel tile
+     rather than repeating the Display bitmap. */
+  "mip", "osk", "cmg",
   "actioncenter", "audio", "cd", "charmap", "cmd", "computer", "controlpanel", "defender", "docs", "downloads",
   "drive", "driveFixed", "dvd", "dvdmaker", "error", "exe", "explorer", "file", "folder", "folderOpen",
   "gadgets", "gamecenter", "games", "hearts", "help", "html", "ie", "image", "info", "iso", "journal", "magnifier",
