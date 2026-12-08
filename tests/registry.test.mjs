@@ -11,6 +11,7 @@
  */
 import { readFile } from "node:fs/promises";
 import path from "node:path";
+import { readdir } from "node:fs/promises";
 
 let failures = 0;
 const check = (name, ok, detail = "") => {
@@ -82,6 +83,36 @@ check("toolbar desktop lists the desktop folder", tbSrc.includes('n.parent === "
 check("toolbar order is stable", tbSrc.includes('TASKBAR_BAR_IDS.filter((x) => x === b || cur.includes(x))'));
 check("toolbar setting is persisted and sanitised", stSrc.includes("bars: (Array.isArray(taskbar.bars)"));
 check("Control Panel Toolbars tab toggles bars", /tab === "Toolbars" && \(/.test(cp) && cp.includes("set({ bars: v ?"));
+
+
+/* ---------------------------------------------------------------- icons */
+// Every `icon:` name in the registry must draw as real artwork, not a fallback
+// glyph: the artwork is what makes the shell look like Windows 7 rather than a
+// wireframe. Two silent regressions motivated this check — five Games tiles
+// (`chess`, `flag`, `freecell`, `mahjong`, `moregames`, `purble`) shipped their
+// PNGs for months without being listed in ART, so they drew glyphs, and the
+// Control Panel tools had no artwork at all.
+const iconsSrc = await readFile(path.join(root, "src/win7/icons.tsx"), "utf8");
+// the ART list is declared after IconDefs at the bottom of the file, so the
+// slice has to start at its own declaration and run to the end
+const artBlock = iconsSrc.slice(iconsSrc.indexOf("export const ART"));
+// only the string literals inside the `new Set([...])` call — the block after it
+// also holds the fallback glyph switch with its own quoted keys
+const artList = artBlock.slice(artBlock.indexOf("new Set(["), artBlock.indexOf("]);"));
+const art = new Set([...artList.matchAll(/"([a-zA-Z0-9]+)"/g)].map((m) => m[1]));
+const iconNames = new Set([...registry.matchAll(/icon: "([a-zA-Z0-9]+)"/g)].map((m) => m[1]));
+const missingArt = [...iconNames].filter((n) => !art.has(n));
+check("every registry icon has artwork", missingArt.length === 0, missingArt.join(", "));
+
+// and every name in ART must have a file, or `Icon` requests a 404 and the tile
+// renders empty — worse than the glyph it replaced
+const iconFiles = new Set(
+  (await readdir(path.join(root, "public/icons")))
+    .filter((f) => f.endsWith(".png") && !f.startsWith("start-orb-"))
+    .map((f) => f.replace(/\.png$/, ""))
+);
+const artWithoutFile = [...art].filter((n) => !iconFiles.has(n));
+check("every ART name has a PNG", artWithoutFile.length === 0, artWithoutFile.join(", "));
 
 console.log(failures ? `\n${failures} check(s) failed` : "\nall checks passed");
 process.exit(failures ? 1 : 0);

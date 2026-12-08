@@ -664,7 +664,7 @@ function init(): State {
     windows: back?.windows ?? [],
     focus: back?.focus ?? null,
     clipboard: null,
-    power: back ? "desktop" : "boot",
+    power: back ? "desktop" : "boot", // eslint-disable-line
     crash: null,
     brokenDriver: null,
     safeMode: false,

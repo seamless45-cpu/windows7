@@ -207,6 +207,13 @@ const CLIP: Record<SysSound, string> = {
 export const SOUND_CLIPS = [
   "default", "logon", "logoff", "startup", "shutdown", "minimize", "restore",
   "shutdown-long",
+  /* The scrapped startup jingle. Windows 7 kept a four-second
+     "Windows Startup.wav" next to the logon chime and never assigned it to an
+     event — the chime plays instead — so it survives in the release only as a
+     loose file in the Media folder. It is offered here so it can be assigned to
+     Windows Startup (or anything else) the way a user could with the real
+     Sound dialog's Browse button. It lives in `default/extras/`. */
+  "startup-unused",
   "ding", "error", "exclaim", "critical", "balloon", "notify", "recycle",
   "menu", "uac", "print", "hardware-insert", "hardware-remove", "hardware-fail",
   "battery-low", "battery-critical", "feed", "infobar", "popup", "navigation",
@@ -218,6 +225,7 @@ export const SOUND_CLIPS = [
 
 const CLIP_LABEL: Record<string, string> = {
   "shutdown-long": "(Long shutdown)",
+  "startup-unused": "Windows Startup.wav (unused jingle)",
   "chimes-ding": "chimes.wav (ding)",
   "chimes-notify": "chimes.wav (notify)",
   "chimes-recycle": "chimes.wav (recycle)",
@@ -303,13 +311,28 @@ const CLIPS: Record<string, string[] | typeof SAME> = {
   Festival: SAME, Garden: SAME, Heritage: SAME, Landscape: SAME, Quirky: SAME,
   Raga: SAME, Savannah: SAME, Sonata: SAME,
 };
+/**
+ * Does this scheme folder really ship this clip?
+ *
+ * `SAME` means "the Windows Default file set", not "anything": eleven of the
+ * fourteen Windows 7 schemes are the stock 43 files, and resolving them through
+ * the default list keeps that one list authoritative. A folder that is missing
+ * from the table has nothing, so `clipUrl` falls through to the scheme's base
+ * folder instead of asking the network for a file that is not there — a 404 in
+ * the console and a silent event.
+ */
 function hasClip(folderName: string, clip: string): boolean {
   const list = CLIPS[folderName];
-  return !list || list === SAME ? true : list.includes(clip);
+  if (list === SAME) return hasClip("default", clip);
+  if (!list) return false;
+  return list.includes(clip);
 }
 
 /** The URL of a clip, falling back to the scheme's base folder. */
 function clipUrl(scheme: string, clip: string): string {
+  /* the scrapped startup jingle lives outside the scheme folders: no scheme
+     ever played it, so it has no home in Windows' Media folder either */
+  if (clip === "startup-unused") return `${BASE}/sounds/default/extras/startup-unused.mp3`;
   const f = folder(scheme);
   if (hasClip(f, clip)) return `${BASE}/sounds/${f}/${clip}.mp3`;
   const baseFolder = folder(fallbackScheme(scheme));
@@ -366,6 +389,13 @@ function fetchClip(url: string): Promise<Blob> | null {
         if (!r.ok) throw new Error(`${r.status} ${url}`);
         return r.blob();
       })
+      /* Turn the bytes into an object URL *here*, not lazily at first playback:
+         a voice primed before the read landed is pointed at the HTTP URL, and it
+         is this map being empty that used to keep it there forever. */
+      .then((b) => {
+        if (b && !blobs.has(url)) blobs.set(url, URL.createObjectURL(b));
+        return b;
+      })
       .catch(() => {
         /* If the bytes cannot be read (an opaque response, a file:// origin),
            fall back to warming the normal media cache and playing the URL
@@ -389,11 +419,7 @@ const MediaAudio: typeof Audio = typeof window === "undefined" ? (null as unknow
 function blobUrl(url: string): string | null {
   const ready = blobs.get(url);
   if (ready) return ready;
-  const p = fetchClip(url);
-  if (!p) return null;
-  void p.then((b) => {
-    if (b && !blobs.has(url)) blobs.set(url, URL.createObjectURL(b));
-  });
+  fetchClip(url); // creates the object URL itself once the bytes land
   return null;
 }
 
@@ -433,16 +459,47 @@ function level(opts: { vol?: number }, scheme: string) {
   return Math.max(0, Math.min(1, (opts.vol ?? 1) * snd.vol * trimOf(scheme)));
 }
 
-/** Point a voice at a clip's in-memory URL (only if it is not already there). */
-function attach(el: HTMLAudioElement, url: string) {
-  if (el.getAttribute("data-w7src") === url) return;
-  const src = blobs.get(url) || blobUrl(url) || url;
+/** Point one element at one URL and start filling it. */
+function pointAt(el: HTMLAudioElement, url: string, src: string) {
   el.src = src;
   el.setAttribute("data-w7src", url);
   /* Decode now, not on the click: `load()` starts filling the element from the
      blob, so the first play of a clip does not pay for the read. */
   el.preload = "auto";
   if (!isReady(el)) el.load();
+}
+
+/**
+ * Point a voice at a clip's in-memory URL.
+ *
+ * The bytes arrive asynchronously, so a voice can be asked for a clip before its
+ * blob exists. That voice is pointed at the HTTP URL to stay playable *now*, and
+ * `data-w7pending` makes it move over to the blob the moment the read lands.
+ * Without that hand-off a primed voice kept streaming the clip over HTTP for the
+ * rest of the session — through the service worker's network-first rule, which
+ * revalidated the file on every play. That round trip was the delay: the sound
+ * waited for a fetch it had already made once.
+ */
+function attach(el: HTMLAudioElement, url: string) {
+  const same = el.getAttribute("data-w7src") === url;
+  const blob = blobs.get(url);
+  if (same) {
+    if (blob && el.src !== blob && el.paused) { pointAt(el, url, blob); return; }
+    if (el.getAttribute("data-w7pending") !== "1") return;
+    if (!isReady(el) && el.paused) el.load();
+    return;
+  }
+  if (blob) { pointAt(el, url, blob); el.removeAttribute("data-w7pending"); return; }
+  pointAt(el, url, url);
+  el.setAttribute("data-w7pending", "1");
+  void fetchClip(url)?.then((b) => {
+    if (!b) return;
+    el.removeAttribute("data-w7pending");
+    const made = blobs.get(url);
+    /* A voice that is sounding right now is left alone: cutting its src would
+       cut the sound off. The next play finds the blob already in `blobs`. */
+    if (made && el.src !== made && el.paused) pointAt(el, url, made);
+  });
 }
 
 function start(el: HTMLAudioElement, url: string, opts: { vol?: number; rate?: number; loop?: boolean }, scheme: string): HTMLAudioElement {

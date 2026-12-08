@@ -373,5 +373,66 @@ check("print goes through the XPS Document Writer", /export function printDocume
 check("Print Complete fires after a job", /playSys\("print"\)/.test(joined));
 check("no app still claims no printer is installed", !/No printer is installed/.test(joined));
 
+
+/* --------------------------------------------- the catalogue is reachable */
+// Every clip the Sound dialog offers must resolve to a real file somewhere.
+// `shutdown-long` was offered for a long time with no file in `default/`, and
+// the Windows 7 scheme folders were addressed directly even when they do not
+// carry a clip, so the event 404'd and played nothing. Both are silent failures
+// in the UI; this closes them.
+const labelBlock = soundTs.slice(soundTs.indexOf("const CLIP_LABEL"), soundTs.indexOf("export const clipLabel"));
+const labelKeys = [...labelBlock.matchAll(/^ {2}"?([a-z_-]+)"?:/gm)].map((m) => m[1]);
+const clipFiles = new Set();
+for (const dir of ["default", "default/extras", ...vista]) {
+  try {
+    for (const f of await readdir(path.join(root, "public/sounds", dir))) {
+      if (f.endsWith(".mp3")) clipFiles.add(f.replace(/\.mp3$/, ""));
+    }
+  } catch { /* no such folder */ }
+}
+const unreachable = labelKeys.filter((k) => !clipFiles.has(k));
+check("every offered clip has a file", unreachable.length === 0, unreachable.join(", "));
+
+// The fourteen Windows 7 schemes ship the identical 43 files; a scheme that is
+// missing one must not be addressed for it (it inherits from Windows Default).
+const defaultFiles = new Set(
+  (await readdir(path.join(root, "public/sounds/default"))).filter((f) => f.endsWith(".mp3")).map((f) => f.replace(/\.mp3$/, ""))
+);
+defaultFiles.delete("ir_crash_loop"); // the bug-check bed, not a program event
+for (const scheme of schemes.slice(1)) {
+  const own = await setOwnFiles(scheme).catch(() => new Set());
+  const absent = [...defaultFiles].filter((f) => !own.has(f));
+  check(`Windows 7 scheme "${scheme}" is a complete set`, absent.length === 0, absent.join(", "));
+}
+
+// `hasClip` must answer for the folder it is asked about: `SAME` resolves
+// through Windows Default, and an unlisted folder has nothing, so `clipUrl`
+// falls through to the scheme's base folder instead of 404ing.
+check(
+  "an unlisted scheme folder is not assumed to carry every clip",
+  /if \(list === SAME\) return hasClip\("default", clip\);/.test(soundTs) && /if \(!list\) return false;/.test(soundTs)
+);
+
+/* ------------------------------------- the scrapped startup jingle, kept */
+// Windows 7 shipped a four-second "Windows Startup.wav" in \Windows\Media that
+// no program event used — the logon chime plays instead — so the release cut it
+// without deleting it. It is offered as `startup-unused` so it can be assigned
+// to Windows Startup the way Browse… would; it lives outside the scheme
+// folders because no scheme ever played it.
+const unusedPath = path.join(root, "public/sounds/default/extras/startup-unused.mp3");
+let unusedSize = 0;
+try { unusedSize = (await stat(unusedPath)).size; } catch { /* missing */ }
+check("the scrapped startup jingle is shipped", unusedSize > 20_000, `${unusedSize} bytes`);
+check("it is offered in the Sound dialog", /"startup-unused"/.test(soundTs) && /Windows Startup\.wav \(unused jingle\)/.test(soundTs));
+check(
+  "it is longer than the logon chime it replaces",
+  unusedSize > (await stat(path.join(root, "public/sounds/default/logon.mp3"))).size * 2,
+  `${unusedSize} bytes`
+);
+check(
+  "it is addressed from the extras folder, not a scheme folder",
+  /clip === "startup-unused"\) return `\$\{BASE\}\/sounds\/default\/extras\/startup-unused\.mp3`/.test(soundTs)
+);
+
 console.log(failures ? `\n${failures} check(s) failed` : "\nall checks passed");
 process.exit(failures ? 1 : 0);
